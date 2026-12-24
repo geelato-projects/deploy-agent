@@ -75,7 +75,12 @@ func installFakeTool(t *testing.T, name string) func() []call {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, name+filepath.Ext(self)), data, 0o755); err != nil {
+	// 只复制成目标工具名：测试二进制自身的扩展名（Windows 为 .exe，Linux 为 .test）不能带过去
+	toolName := name
+	if runtime.GOOS == "windows" {
+		toolName += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(dir, toolName), data, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	logFile := filepath.Join(t.TempDir(), "calls.log")
