@@ -22,6 +22,7 @@ import (
 	agentaudit "github.com/geelato/deploy-agent/internal/deploy/audit"
 	"github.com/geelato/deploy-agent/internal/deploy/config"
 	"github.com/geelato/deploy-agent/internal/deploy/executor"
+	"github.com/geelato/deploy-agent/internal/deploy/jobstore"
 	"github.com/geelato/deploy-agent/internal/deploy/metrics"
 	opssvc "github.com/geelato/deploy-agent/internal/deploy/ops"
 	"github.com/geelato/deploy-agent/internal/deploy/ops/safety"
@@ -161,7 +162,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		job, err := a.client.Claim(ctx, secs(a.cfg.Runtime.ClaimHoldSec))
+		job, raw, err := a.client.ClaimWithRaw(ctx, secs(a.cfg.Runtime.ClaimHoldSec))
 		if err != nil {
 			if errors.Is(err, panelclient.ErrUnauthorized) {
 				return fmt.Errorf("面板拒绝了 Agent 令牌，需要重新注册: %w", err)
@@ -181,10 +182,10 @@ func (a *Agent) Run(ctx context.Context) error {
 			continue
 		}
 		a.wg.Add(1)
-		go func(job *api.Job) {
+		go func(job *api.Job, raw []byte) {
 			defer a.wg.Done()
-			a.handleJob(ctx, job)
-		}(job)
+			a.handleJob(ctx, job, raw)
+		}(job, raw)
 	}
 }
 
@@ -252,26 +253,58 @@ func (a *Agent) ensureIdentity(ctx context.Context) (*panelclient.Client, string
 	return anon.WithToken(resp.Token), resp.AgentID, ed25519.PublicKey(pub), nil
 }
 
-func (a *Agent) handleJob(ctx context.Context, job *api.Job) {
+func logAgent(jd *jobstore.Dir, log *slog.Logger, format string, args ...any) {
+	if err := jd.Agentf(format, args...); err != nil {
+		log.Warn("write agent job log failed", "dir", jd.Path(), "err", err)
+	}
+}
+
+func (a *Agent) handleJob(ctx context.Context, job *api.Job, rawTask []byte) {
 	a.addRunning(job)
 	defer a.clearRunning(job.ID)
-	a.log.Info("job claimed", "job", job.ID, "type", job.Type, "app", job.App, "version", job.Version, "attempt", job.Attempt)
+
+	var jd *jobstore.Dir
+	if dir, err := jobstore.Create(a.cfg.DataPath("jobs"), job.ID); err != nil {
+		a.log.Warn("create job directory failed", "job", job.ID, "err", err)
+	} else {
+		jd = dir
+		defer jd.Close()
+		if len(rawTask) == 0 {
+			rawTask, _ = json.Marshal(job)
+		}
+		if err := jd.WriteJob(rawTask); err != nil {
+			a.log.Warn("write job.json failed", "job", job.ID, "dir", jd.Path(), "err", err)
+		}
+	}
+	a.log.Info("job claimed", "job", job.ID, "type", job.Type, "app", job.App, "version", job.Version, "attempt", job.Attempt,
+		"job_dir", jd.Path())
+	logAgent(jd, a.log, "INFO job claimed job=%s type=%s app=%s version=%s attempt=%d",
+		job.ID, job.Type, job.App, job.Version, job.Attempt)
 
 	report := func(res api.CompleteRequest) {
+		if err := jd.WriteResult(&res); err != nil {
+			a.log.Warn("write result.json failed", "job", job.ID, "dir", jd.Path(), "err", err)
+			logAgent(jd, a.log, "WARN write result.json failed: %v", err)
+		}
 		a.store.Finish(job.ID, &res)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		if err := a.client.Complete(ctx, job.ID, &res); err != nil {
 			a.log.Error("report result to panel failed", "job", job.ID, "err", err)
+			logAgent(jd, a.log, "ERROR report result to panel failed: %v", err)
+		} else {
+			logAgent(jd, a.log, "INFO report result to panel ok status=%s error=%q", res.Status, res.Error)
 		}
 	}
 
 	if err := signer.Verify(a.pub, job); err != nil {
 		// 验签不过一律不执行，只把拒绝的结果回报给面板
 		a.log.Error("job rejected: signature check failed", "job", job.ID, "err", err)
+		logAgent(jd, a.log, "ERROR job rejected: signature check failed: %v", err)
 		now := time.Now().UnixMilli()
 		if _, _, serr := a.store.BeginJob(job.ID, job.Type, job.App, job.Version); serr != nil {
 			a.log.Error("record rejected job failed", "job", job.ID, "err", serr)
+			logAgent(jd, a.log, "ERROR record rejected job failed: %v", serr)
 		}
 		report(api.CompleteRequest{Status: api.StatusFailed, Error: "rejected: " + err.Error(), StartedAt: now, FinishedAt: now})
 		return
@@ -280,16 +313,22 @@ func (a *Agent) handleJob(ctx context.Context, job *api.Job) {
 	replay, isReplay, err := a.store.BeginJob(job.ID, job.Type, job.App, job.Version)
 	if err != nil {
 		a.log.Error("record job failed", "job", job.ID, "err", err)
+		logAgent(jd, a.log, "ERROR record job failed: %v", err)
 		return
 	}
 	if isReplay {
 		a.log.Info("job already finished locally, replaying the stored result", "job", job.ID, "status", replay.Status)
+		logAgent(jd, a.log, "INFO job already finished locally, replaying stored result status=%s", replay.Status)
+		if err := jd.Task(fmt.Sprintf("stored result replayed status=%s summary=%s error=%s", replay.Status, replay.Summary, replay.Error)); err != nil {
+			a.log.Warn("write task.log failed", "job", job.ID, "err", err)
+		}
 		report(*replay)
 		return
 	}
 	if !a.roleAllows(job.Type) {
 		msg := fmt.Sprintf("job type %q is not allowed for agent roles %v", job.Type, a.cfg.Agent.Roles)
 		a.log.Error("job rejected: role mismatch", "job", job.ID, "type", job.Type, "roles", a.cfg.Agent.Roles)
+		logAgent(jd, a.log, "ERROR job rejected: role mismatch: %s", msg)
 		now := time.Now().UnixMilli()
 		report(api.CompleteRequest{Status: api.StatusFailed, Error: "rejected: " + msg, StartedAt: now, FinishedAt: now})
 		return
@@ -297,24 +336,28 @@ func (a *Agent) handleJob(ctx context.Context, job *api.Job) {
 
 	leaseCtx, stopLease := context.WithCancel(ctx)
 	defer stopLease()
-	go a.leaseLoop(leaseCtx, job.ID)
+	go a.leaseLoop(leaseCtx, job.ID, jd)
 
 	sem := a.semFor(job.Type)
+	logAgent(jd, a.log, "INFO waiting for execution slot type=%s", job.Type)
 	select {
 	case sem <- struct{}{}:
 		defer func() { <-sem }()
 	case <-ctx.Done():
+		logAgent(jd, a.log, "WARN job cancelled while waiting for execution slot: %v", ctx.Err())
 		return
 	}
+	logAgent(jd, a.log, "INFO job execution started type=%s", job.Type)
 
 	phase := phaseDeploy
 	if job.Type == api.TypeOps {
 		phase = phaseOps
 	}
-	rep := &reporter{agent: a, jobID: job.ID, phase: phase}
+	rep := &reporter{agent: a, jobID: job.ID, phase: phase, jobDir: jd}
 	res := a.execute(ctx, job, rep)
+	logAgent(jd, a.log, "INFO job execution finished status=%s error=%q", res.Status, res.Error)
 	report(res)
-	a.log.Info("job finished", "job", job.ID, "type", job.Type, "status", res.Status, "err", res.Error)
+	a.log.Info("job finished", "job", job.ID, "type", job.Type, "status", res.Status, "err", res.Error, "job_dir", jd.Path())
 }
 
 func (a *Agent) addRunning(job *api.Job) {
@@ -424,7 +467,7 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 	}
 }
 
-func (a *Agent) leaseLoop(ctx context.Context, jobID string) {
+func (a *Agent) leaseLoop(ctx context.Context, jobID string, jd *jobstore.Dir) {
 	ticker := time.NewTicker(secs(a.cfg.Runtime.LeaseRenewSec))
 	defer ticker.Stop()
 	for {
@@ -435,25 +478,35 @@ func (a *Agent) leaseLoop(ctx context.Context, jobID string) {
 			if err := a.client.RenewLease(ctx, jobID); err != nil {
 				if ctx.Err() == nil {
 					a.log.Warn("lease renew failed", "job", jobID, "err", err)
+					logAgent(jd, a.log, "WARN lease renew failed: %v", err)
 				}
 			} else {
 				a.log.Debug("lease renewed", "job", jobID)
+				logAgent(jd, a.log, "DEBUG lease renewed")
 			}
 		}
 	}
 }
 
-// reporter 上报执行过程：面板（事件与日志）、本地任务库；阶段事件同时写入本地审计库
+// reporter 上报执行过程：面板（事件与日志）、本地任务库；阶段事件同时写入本地审计库，并写入任务目录 task.log
 type reporter struct {
-	agent *Agent
-	jobID string
-	phase audit.Phase
+	agent  *Agent
+	jobID  string
+	phase  audit.Phase
+	jobDir *jobstore.Dir
+}
+
+func (r *reporter) taskLog(line string) {
+	if err := r.jobDir.Task(line); err != nil {
+		r.agent.log.Warn("write task.log failed", "job", r.jobID, "dir", r.jobDir.Path(), "err", err)
+	}
 }
 
 func (r *reporter) Event(stage, status, message string) {
 	now := time.Now()
 	ev := api.Event{Stage: stage, Status: status, At: now.UnixMilli(), Message: message}
 	r.agent.log.Info("stage", "job", r.jobID, "stage", stage, "status", status, "message", message)
+	r.taskLog(fmt.Sprintf("stage=%s status=%s message=%s", stage, status, message))
 	r.agent.store.AppendLogs(r.jobID, []string{fmt.Sprintf("%s %s %s", stage, status, message)})
 	r.send(func(ctx context.Context) error { return r.agent.client.Event(ctx, r.jobID, ev) })
 	r.agent.audit.Log(&audit.Entry{
@@ -468,6 +521,7 @@ func (r *reporter) Event(stage, status, message string) {
 }
 
 func (r *reporter) Log(line string) {
+	r.taskLog(line)
 	r.agent.store.AppendLogs(r.jobID, []string{line})
 	r.send(func(ctx context.Context) error { return r.agent.client.Logs(ctx, r.jobID, []string{line}) })
 }

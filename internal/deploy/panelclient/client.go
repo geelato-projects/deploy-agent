@@ -83,15 +83,25 @@ func (c *Client) Heartbeat(ctx context.Context, req *api.HeartbeatRequest) (*api
 
 // Claim 长轮询领任务：面板最多挂起 wait，期间有任务立即返回；没有任务时返回 nil。
 func (c *Client) Claim(ctx context.Context, wait time.Duration) (*api.Job, error) {
+	job, _, err := c.ClaimWithRaw(ctx, wait)
+	return job, err
+}
+
+// ClaimWithRaw 同 Claim，同时返回面板下发的任务协议原始 JSON（用于保存 job.json）。
+func (c *Client) ClaimWithRaw(ctx context.Context, wait time.Duration) (*api.Job, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait+15*time.Second)
 	defer cancel()
 
 	var raw json.RawMessage
 	err := c.do(ctx, http.MethodPost, "/api/agent/v1/jobs/claim?wait="+fmt.Sprint(int(wait.Seconds())), nil, &raw)
 	if err != nil || raw == nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return api.DecodeJob(raw)
+	job, err := api.DecodeJob(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	return job, append([]byte(nil), raw...), nil
 }
 
 // RenewLease 续租

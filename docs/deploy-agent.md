@@ -244,11 +244,30 @@ Agent 请求都带 `Authorization: Bearer <token>`（注册除外）。
 
 ## 9. 查看任务结果
 
+### 9.1 本地任务执行目录
+
+每次 Agent 收到并处理一个任务，都会在 `paths.data_dir/jobs/` 下生成一个独立的随机目录（例如 `jobs/20261224-160102-a1b2c3d4/`，同一任务重派也会生成新目录）：
+
+```
+<jobs_dir>/
+├── job.json       # 从面板收到的任务协议原文（含签名；重放无原文时按解码结构序列化）
+├── agent.log      # Agent 自身处理该任务的日志（领取、验签/拒绝、重放、开始/结束、续租、上报结果等）
+├── task.log       # 任务执行日志（部署阶段事件与日志 / 运维管线事件与日志，保留密钥脱敏）
+└── result.json    # 最终执行结果（与上报面板的 CompleteResult 一致，原子写入）
+```
+
+- 目录权限 `0700`，文件权限 `0600`。
+- 验签失败、角色不匹配、本地重放、失败回滚等场景同样生成目录与 `result.json`。
+- `result.json` 内容字段：`status`、`summary`、`error`、`rollback`、`started_at`、`finished_at`。
+- 任务归档写入失败只记录告警，不影响任务执行与面板上报。
+
+### 9.2 面板与本机查询
+
 面板侧接口如上。本机：
 
 ```bash
-deploy-agent jobs --config configs/deploy-agent.yaml list
-deploy-agent jobs --config configs/deploy-agent.yaml show job-0003
+deploy-agent jobs --config /etc/geelato/agent.yaml list
+deploy-agent jobs --config /etc/geelato/agent.yaml show job-0003
 ```
 
 ## 10. 平台差异与部署策略前提

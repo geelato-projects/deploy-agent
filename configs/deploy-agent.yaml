@@ -16,7 +16,7 @@ panel:
   enrollment_token: replace-with-a-one-time-token
 
 paths:
-  # 本地状态：任务记录、任务日志、Agent 身份、审计库
+  # 本地状态：任务记录、任务日志、Agent 身份、审计库，以及每次任务执行的 jobs/ 归档目录
   data_dir: /var/lib/geelato-agent
   # 应用目录，每个应用一个子目录：<apps_root>/<app>/
   apps_root: /opt/geelato/apps
