@@ -4,8 +4,12 @@ dist/*
 !dist/deploy-agent-linux-arm64
 bin/
 
-# deploy-agent demo 的本地工作目录
+# deploy-agent demo 的本地工作目录 / 调试示例运行产物
 .run/
+examples/debug/*/agent.log
+examples/debug/*/task.log
+examples/debug/*/result.json
+examples/debug/*/build/
 
 # IDE
 .idea/

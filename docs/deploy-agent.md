@@ -59,11 +59,41 @@ curl http://127.0.0.1:18090/api/panel/v1/approvals
 ```
 deploy-agent demo   [--workdir DIR] [--addr HOST:PORT] [--mock-jar FILE] [--app-port PORT] [--keep-app] [--exit-after DURATION]
 deploy-agent serve  [--config FILE]              连接面板常驻运行
+deploy-agent debug  --dir DIR [--config FILE]    调试模式：执行指定任务目录里的 job.json
 deploy-agent jobs   [--config FILE | --data-dir DIR] list | show <job-id>
 deploy-agent pack   --jar FILE --app NAME --version VER [--env KEY=VALUE ...] [--out DIR]
 ```
 
+`serve` 与 `debug` 未显式传 `--config` 时都优先读取 `/etc/geelato/agent.yaml`，不存在时回退 `configs/deploy-agent.yaml`。
+
 `jobs` 同时显示部署与运维任务记录，数据来自本地 SQLite（`deploy.db`）。
+
+### 3.1 调试模式（debug）
+
+```bash
+deploy-agent debug --config examples/debug/agent-debug.yaml --dir examples/debug/java
+```
+
+- 读取指定目录下的 `job.json`，按 Agent 任务协议执行部署（`deploy`）、卸载（`uninstall`）或运维（`ops`）任务；
+- **跳过签名、过期时间与角色（deploy/ops）限制**，但仍严格校验任务协议字段（未知字段/非法取值直接拒绝）；
+- 不连接面板、不注册、不发心跳、不领任务、不续租、不上报结果；
+- 不读写生产 `paths.data_dir` 下的 `deploy.db`、`audit.db`（ops 用临时审计库，结束后删除）、`identity.json`、`token`；
+- 不修改 `/etc/geelato/agent.yaml`，只在指定任务目录写出 `agent.log`、`task.log`、`result.json`（每次执行覆盖）；
+- 结果成功退出码 `0`，失败或协议错误退出码 `1`；`result.json` 与上报面板的 `CompleteResult` 结构一致；
+- `artifact.download_url` 支持 `http(s)://`、`file://`、本地绝对路径以及相对任务目录的相对路径（禁止 `..` 越出任务目录）；
+- 运维任务仍经过安全管线（路径白名单、工具校验、Dry-run、审计等）；调试模式无面板， approvals 不会自动通过；
+- 完整示例见 [`examples/debug/README.md`](../examples/debug/README.md)：Java、Node.js、Docker、Go 四类任务。
+
+任务目录规范：
+
+```text
+<dir>/
+├── job.json         输入：任务协议（signature/exp 可为空；不会被修改）
+├── artifact.tar.gz  可选输入：本地制品
+├── agent.log        输出：Agent 自身处理日志
+├── task.log         输出：任务执行日志（部署阶段事件/日志，或运维管线日志）
+└── result.json      输出：执行结果（status/summary/error/rollback/started_at/finished_at）
+```
 
 ## 4. 配置
 
@@ -85,7 +115,7 @@ deploy-agent pack   --jar FILE --app NAME --version VER [--env KEY=VALUE ...] [-
 | `runtime.lease_ttl_sec` | `60` | 任务租约时长 |
 | `runtime.lease_renew_sec` | `30` | 续租间隔（须小于租约） |
 | `runtime.job_timeout_sec` | `600` | 单任务最长执行时间 |
-| `runtime.java_bin` | `java` | `process` 部署策略使用的 java |
+| `runtime.java_bin` | `java` | `process` 部署策略使用 Java 运行时的可执行文件；Node.js 使用 PATH 中的 `node`，Go 直接执行制品里的入口二进制 |
 | `logging.level` | `info` | `info` / `debug`（debug 输出 HTTP 请求、部署阶段耗时、命令、LLM/审批等详细调试日志） |
 | `logging.file` | 空 | 日志文件路径；为空输出到 stdout。systemd/Windows 安装默认写入 `/var/log/geelato-agent/agent.log` / 安装目录 `logs/agent.log` |
 | `logging.max_size_mb` | `50` | 单个日志文件最大 MB，超过后按 `.1`…`.N` 轮转 |
@@ -148,16 +178,27 @@ sudo ./deploy/systemd/install.sh \
 
 ## 6. 部署任务
 
-制品是 `tar.gz`，文件名 `<app>@<version>.tar.gz`，内含 `app.jar` 与 `run.env`。仅接受普通文件与目录，拒绝路径穿越与链接条目。
+制品是 `tar.gz`，文件名 `<app>@<version>.tar.gz`。仅接受普通文件与目录，拒绝路径穿越与链接条目。
 
 recipe 是严格 JSON，只允许白名单字段（`executor`、`host`、`docker`、`healthcheck`、`env_files`、`precheck`、`retain_releases`），规则与默认值与原版一致：
 
 - `host.strategy`: `process` 或 `systemd`；`docker` 需 `docker.compose_file`。
+- `host.strategy=process` 支持三种运行方式（`host.runtime`）：
+
+  | `host.runtime` | 入口字段 | 启动命令 | 说明 |
+  |---|---|---|---|
+  | 空或 `java`（默认） | `host.jar`，默认 `app.jar` | `java $JVM_OPTS -jar current/<jar>` | 旧任务完全兼容；`host.entry` 不允许 |
+  | `node` | `host.entry`（如 `server.js`） | `node current/<entry>` | 需要 PATH 中有 `node`；`host.jar` 必须为空 |
+  | `go` | `host.entry`（如 `app`） | `current/<entry>` | 直接执行制品中的可执行文件；需要打包时保留 `0755` 权限；无外部运行时 |
+
+  `runtime=node/go` 时 `unpack` 阶段会校验制品内是否存在 `host.entry` 指定的入口文件；
+  `runtime=java` 时校验 `host.jar`。`host.entry` 为普通文件名（不含路径分隔符）。
 - `healthcheck`: `http` / `tcp` / `systemd`；默认路径 `/actuator/health`、间隔 5s、重试 12 次。
 - `env_files`: 只能引用 `paths.secrets_dir` 下的文件，取值不会出现在上报日志。
 - `precheck.min_free_disk_mb` 默认 1024；`retain_releases` 默认 5。
 
-阶段：`precheck → download → unpack → switch → reload → healthcheck → cleanup`；`switch` 之后失败触发回滚（`rollback`）。应用目录：`<apps_root>/<app>/` 下 `incoming/`、`releases/<version>/`、`current`、`shared/{logs,run}`。
+阶段：`precheck → download → unpack → switch → reload → healthcheck → cleanup`；`switch` 之后失败触发回滚（`rollback`）。应用目录：`<apps_root>/<app>/` 下 `incoming/`、`releases/<version>/`、`current`、`shared/{logs,run}`；进程输出写入 `shared/logs/app.out`。
+Java / Node.js / Docker / Go 的完整调试示例与 `job.json` 见 `examples/debug/`（详见该目录 README）。
 
 ## 7. 运维任务
 

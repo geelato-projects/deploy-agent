@@ -1,0 +1,37 @@
+{
+  "id": "debug-go-0001",
+  "attempt": 1,
+  "type": "deploy",
+  "agent_id": "debug-local",
+  "app": "go-demo",
+  "version": "1.0.0",
+  "artifact": {
+    "id": "go-demo@1.0.0",
+    "sha256": "79b01b6b8a61651f64050027139f062e58fcbd581c19821189d146e49ddfa1eb",
+    "size": 2333136,
+    "download_url": "./artifact.tar.gz"
+  },
+  "recipe": {
+    "executor": "host",
+    "host": {
+      "strategy": "process",
+      "jar": "",
+      "runtime": "go",
+      "entry": "app"
+    },
+    "healthcheck": {
+      "type": "http",
+      "port": 18104,
+      "path": "/actuator/health",
+      "interval_sec": 1,
+      "retries": 15
+    },
+    "env_files": [],
+    "precheck": {
+      "min_free_disk_mb": 64
+    },
+    "retain_releases": 3
+  },
+  "exp": 0,
+  "signature": ""
+}

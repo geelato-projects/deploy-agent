@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -85,6 +86,50 @@ func TestDecodeRecipeRejectsInvalidValues(t *testing.T) {
 	for name, body := range bad {
 		if _, err := DecodeRecipe([]byte(body)); err == nil {
 			t.Errorf("%s: want an error for %s", name, body)
+		}
+	}
+}
+
+func TestProcessRuntimeRecipes(t *testing.T) {
+	// 旧 Java recipe 的 canonical JSON 不能因新增字段发生变化
+	legacy, err := DecodeRecipe([]byte(minRecipe))
+	if err != nil {
+		t.Fatalf("legacy recipe: %v", err)
+	}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"runtime"`) || strings.Contains(string(raw), `"entry"`) {
+		t.Fatalf("legacy recipe gained new fields: %s", raw)
+	}
+	if legacy.Host.EffectiveRuntime() != RuntimeJava {
+		t.Fatalf("default runtime = %q", legacy.Host.EffectiveRuntime())
+	}
+
+	node, err := DecodeRecipe([]byte(`{"executor":"host","host":{"strategy":"process","jar":"","runtime":"node","entry":"server.js"},"healthcheck":{"type":"http","port":8080}}`))
+	if err != nil {
+		t.Fatalf("node recipe: %v", err)
+	}
+	if node.Host.Runtime != RuntimeNode || node.Host.Entry != "server.js" || node.Host.Jar != "" {
+		t.Fatalf("node host: %+v", node.Host)
+	}
+	goRecipe, err := DecodeRecipe([]byte(`{"executor":"host","host":{"strategy":"process","jar":"","runtime":"go","entry":"app"},"healthcheck":{"type":"tcp","port":8080}}`))
+	if err != nil || goRecipe.Host.EffectiveRuntime() != RuntimeGo || goRecipe.Host.Entry != "app" {
+		t.Fatalf("go recipe: %+v err=%v", goRecipe, err)
+	}
+
+	bad := map[string]string{
+		"unknown runtime":      `{"executor":"host","host":{"strategy":"process","runtime":"python","entry":"main.py"},"healthcheck":{"type":"http","port":8080}}`,
+		"node without entry":   `{"executor":"host","host":{"strategy":"process","runtime":"node"},"healthcheck":{"type":"http","port":8080}}`,
+		"node with jar":        `{"executor":"host","host":{"strategy":"process","runtime":"node","jar":"app.jar","entry":"server.js"},"healthcheck":{"type":"http","port":8080}}`,
+		"node entry with path": `{"executor":"host","host":{"strategy":"process","runtime":"node","entry":"lib/server.js"},"healthcheck":{"type":"http","port":8080}}`,
+		"java with entry":      `{"executor":"host","host":{"strategy":"process","entry":"server.js"},"healthcheck":{"type":"http","port":8080}}`,
+		"systemd with runtime": `{"executor":"host","host":{"strategy":"systemd","unit":"geelato-app@demo","runtime":"node"},"healthcheck":{"type":"systemd"}}`,
+	}
+	for name, body := range bad {
+		if _, err := DecodeRecipe([]byte(body)); err == nil {
+			t.Errorf("%s: want error for %s", name, body)
 		}
 	}
 }

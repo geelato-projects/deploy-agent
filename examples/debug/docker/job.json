@@ -1,0 +1,34 @@
+{
+  "id": "debug-docker-0001",
+  "attempt": 1,
+  "type": "deploy",
+  "agent_id": "debug-local",
+  "app": "docker-demo",
+  "version": "1.0.0",
+  "artifact": {
+    "id": "docker-demo@1.0.0",
+    "sha256": "767df9456825701b8e4f25f2597a8923f849560e210d70d8839c9e3ee8b5b08f",
+    "size": 190,
+    "download_url": "./artifact.tar.gz"
+  },
+  "recipe": {
+    "executor": "docker",
+    "docker": {
+      "compose_file": "compose.yaml"
+    },
+    "healthcheck": {
+      "type": "http",
+      "port": 18103,
+      "path": "/",
+      "interval_sec": 1,
+      "retries": 30
+    },
+    "env_files": [],
+    "precheck": {
+      "min_free_disk_mb": 64
+    },
+    "retain_releases": 3
+  },
+  "exp": 0,
+  "signature": ""
+}

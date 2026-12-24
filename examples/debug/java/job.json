@@ -1,0 +1,35 @@
+{
+  "id": "debug-java-0001",
+  "attempt": 1,
+  "type": "deploy",
+  "agent_id": "debug-local",
+  "app": "java-demo",
+  "version": "1.0.0",
+  "artifact": {
+    "id": "java-demo@1.0.0",
+    "sha256": "8c165ea4ac19504afecac42823b58e8731cb97eccd0bc7bf47de740bca077bdf",
+    "size": 2151,
+    "download_url": "./artifact.tar.gz"
+  },
+  "recipe": {
+    "executor": "host",
+    "host": {
+      "strategy": "process",
+      "jar": "app.jar"
+    },
+    "healthcheck": {
+      "type": "http",
+      "port": 18101,
+      "path": "/actuator/health",
+      "interval_sec": 1,
+      "retries": 15
+    },
+    "env_files": [],
+    "precheck": {
+      "min_free_disk_mb": 64
+    },
+    "retain_releases": 3
+  },
+  "exp": 0,
+  "signature": ""
+}

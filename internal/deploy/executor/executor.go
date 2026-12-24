@@ -268,13 +268,29 @@ func (e *Executor) precheck(ctx context.Context, st *runState) (string, error) {
 	}
 	msg := fmt.Sprintf("free disk %d MB", freeMB)
 	if usesProcess(st.job.Recipe) {
-		java, err := exec.LookPath(e.opt.JavaBin)
-		if err != nil {
-			return "", fmt.Errorf("java (%s) not found: %w", e.opt.JavaBin, err)
+		switch rt := st.job.Recipe.Host.EffectiveRuntime(); rt {
+		case api.RuntimeJava:
+			java, err := exec.LookPath(e.opt.JavaBin)
+			if err != nil {
+				return "", fmt.Errorf("java (%s) not found: %w", e.opt.JavaBin, err)
+			}
+			msg += ", java " + java
+			e.log.Debug("deploy precheck ok", "job", st.job.ID, "free_disk_mb", freeMB, "runtime", rt, "java", java,
+				"min_free_disk_mb", st.job.Recipe.Precheck.MinFreeDiskMB, "env_files", len(st.job.Recipe.EnvFiles))
+		case api.RuntimeNode:
+			node, err := exec.LookPath("node")
+			if err != nil {
+				return "", fmt.Errorf("node not found: %w", err)
+			}
+			msg += ", node " + node
+			e.log.Debug("deploy precheck ok", "job", st.job.ID, "free_disk_mb", freeMB, "runtime", rt, "node", node,
+				"min_free_disk_mb", st.job.Recipe.Precheck.MinFreeDiskMB, "env_files", len(st.job.Recipe.EnvFiles))
+		case api.RuntimeGo:
+			msg += ", go binary " + st.job.Recipe.Host.Entry
+			e.log.Debug("deploy precheck ok", "job", st.job.ID, "free_disk_mb", freeMB, "runtime", rt,
+				"entry", st.job.Recipe.Host.Entry, "min_free_disk_mb", st.job.Recipe.Precheck.MinFreeDiskMB,
+				"env_files", len(st.job.Recipe.EnvFiles))
 		}
-		msg += ", java " + java
-		e.log.Debug("deploy precheck ok", "job", st.job.ID, "free_disk_mb", freeMB, "java", java,
-			"min_free_disk_mb", st.job.Recipe.Precheck.MinFreeDiskMB, "env_files", len(st.job.Recipe.EnvFiles))
 	} else {
 		e.log.Debug("deploy precheck ok", "job", st.job.ID, "free_disk_mb", freeMB,
 			"min_free_disk_mb", st.job.Recipe.Precheck.MinFreeDiskMB, "env_files", len(st.job.Recipe.EnvFiles))
@@ -346,8 +362,12 @@ func (e *Executor) unpack(ctx context.Context, st *runState) (string, error) {
 	r := st.job.Recipe
 	switch {
 	case usesProcess(r):
-		if _, err := os.Stat(filepath.Join(staging, r.Host.Jar)); err != nil {
-			return "", fmt.Errorf("artifact has no %s", r.Host.Jar)
+		required := r.Host.Entry
+		if r.Host.EffectiveRuntime() == api.RuntimeJava {
+			required = r.Host.Jar
+		}
+		if _, err := os.Stat(filepath.Join(staging, required)); err != nil {
+			return "", fmt.Errorf("artifact has no %s", required)
 		}
 	case r.Executor == api.ExecutorDocker:
 		if _, err := os.Stat(filepath.Join(staging, r.Docker.ComposeFile)); err != nil {

@@ -91,6 +91,85 @@ func TestCreateAllocatesRandomDirectories(t *testing.T) {
 	}
 }
 
+func TestOpenExistingOverwritesLogsAndKeepsDir(t *testing.T) {
+	dir := t.TempDir()
+	jobPath := filepath.Join(dir, JobFile)
+	original := []byte(`{"id":"job-0001"}` + "\n")
+	if err := os.WriteFile(jobPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, AgentLog), []byte("old agent log\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, TaskLog), []byte("old task log\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jd, err := OpenExisting(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jd.Path() != dir {
+		t.Fatalf("path = %q, want %q", jd.Path(), dir)
+	}
+	if err := jd.Agentf("new agent log"); err != nil {
+		t.Fatal(err)
+	}
+	if err := jd.Task("new task log"); err != nil {
+		t.Fatal(err)
+	}
+	res := &api.CompleteRequest{Status: api.StatusSucceeded, Summary: "ok"}
+	if err := jd.WriteResult(res); err != nil {
+		t.Fatal(err)
+	}
+	if err := jd.Close(); err != nil {
+		t.Fatal(err)
+	}
+	jobData, _ := os.ReadFile(jobPath)
+	if string(jobData) != string(original) {
+		t.Fatalf("job.json was modified: %q", jobData)
+	}
+	agentLog, _ := os.ReadFile(filepath.Join(dir, AgentLog))
+	if strings.Contains(string(agentLog), "old agent log") || !strings.Contains(string(agentLog), "new agent log") {
+		t.Fatalf("agent.log = %q", agentLog)
+	}
+	taskLog, _ := os.ReadFile(filepath.Join(dir, TaskLog))
+	if strings.Contains(string(taskLog), "old task log") || !strings.Contains(string(taskLog), "new task log") {
+		t.Fatalf("task.log = %q", taskLog)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ResultFile)); err != nil {
+		t.Fatal(err)
+	}
+	// 目录里只新增日志与结果文件，不创建随机子目录
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 4 {
+		t.Fatalf("entries = %d, want 4", len(entries))
+	}
+	// 重开时日志再次覆盖，不追加旧内容
+	jd, err = OpenExisting(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jd.Agentf("second run"); err != nil {
+		t.Fatal(err)
+	}
+	jd.Close()
+	agentLog, _ = os.ReadFile(filepath.Join(dir, AgentLog))
+	if strings.Contains(string(agentLog), "new agent log") || !strings.Contains(string(agentLog), "second run") {
+		t.Fatalf("reopened agent.log = %q", agentLog)
+	}
+}
+
+func TestOpenExistingRejectsMissingOrFile(t *testing.T) {
+	if _, err := OpenExisting(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("missing dir must fail")
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(file, []byte("x"), 0o600)
+	if _, err := OpenExisting(file); err == nil {
+		t.Fatal("file path must fail")
+	}
+}
+
 func TestNilDirIsSafe(t *testing.T) {
 	var jd *Dir
 	if jd.Path() != "" {

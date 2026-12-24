@@ -37,6 +37,17 @@ curl http://127.0.0.1:18090/api/panel/v1/approvals
 go run ./cmd/deploy-agent pack --jar target/app.jar --app demo --version 1.0.0 --env APP_PORT=8080
 ```
 
+### 调试模式（不连面板，直接跑本地任务目录）
+
+```bash
+# 执行任务目录里的 job.json，写出 agent.log / task.log / result.json
+go run ./cmd/deploy-agent debug --config examples/debug/agent-debug.yaml --dir examples/debug/java
+```
+
+- 跳过签名、过期时间与角色限制，但仍严格校验任务协议；不连接面板、不读写生产本地库；
+- 支持 Java / Node.js / Docker / Go 四类完整示例，详见 [examples/debug/README.md](examples/debug/README.md)；
+- 部署 recipe 的 process 策略支持 `host.runtime`: 空或 `java`、`node`、`go`（配合 `host.entry`）。
+
 ## 角色与安装
 
 通过配置 `agent.roles` 指定职责（默认 `[deploy]`）：
@@ -91,14 +102,16 @@ make vet-deploy            # 静态检查
 
 ```
 deploy-agent/
-├── cmd/deploy-agent/       # 入口：demo / serve / jobs / pack
+├── cmd/deploy-agent/       # 入口：demo / serve / debug / jobs / pack
 ├── internal/
 │   ├── deploy/             # 部署与运维 Agent 实现
 │   │   ├── api/            # 面板协议（任务信封、deploy/ops payload、审批）
 │   │   ├── artifact/       # 制品打包与解包校验
 │   │   ├── audit/          # 本地审计库（SQLite）
 │   │   ├── config/         # 配置加载（角色、ops、LLM、安全策略）
-│   │   ├── executor/       # 部署执行器
+│   │   ├── debugrun/       # 调试模式：执行任务目录、跳过签名/角色、写 result.json
+│   │   ├── executor/       # 部署执行器（java / node / go process、systemd、docker）
+│   │   ├── jobstore/       # 任务归档目录（job.json/agent.log/task.log/result.json）
 │   │   ├── metrics/        # 系统指标采集
 │   │   ├── mockpanel/      # 内置 mock 面板（demo/测试）
 │   │   ├── ops/            # 运维角色：安全管线、工具、LLM、审批
@@ -114,6 +127,7 @@ deploy-agent/
 ├── configs/                # 配置示例
 ├── deploy/                 # systemd / Windows 安装脚本
 ├── docs/                   # 使用说明
+├── examples/debug/         # 调试模式示例任务（java / nodejs / docker / go）
 └── Makefile
 ```
 

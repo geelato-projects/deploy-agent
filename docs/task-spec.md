@@ -83,7 +83,7 @@ sha256_hex(json_marshal(recipe)) | exp
 
 - 字段按结构体顺序输出，无 `omitempty`；
 - `recipe` 字段顺序：`executor`、`host`、`docker`、`healthcheck`、`env_files`、`precheck`、`retain_releases`；
-- `host`：`strategy`、`unit`、`jar`；
+- `host`：`strategy`、`unit`、`jar` 始终输出；`runtime`（`java` | `node` | `go`）与 `entry` 仅在非空时输出（`omitempty`，旧 Java recipe 不出现这两个字段，签名保持不变）；
 - `docker`：`compose_file`；
 - `healthcheck`：`type`、`port`、`path`、`interval_sec`、`retries`；
 - `precheck`：`min_free_disk_mb`；
@@ -148,8 +148,11 @@ id | attempt | type | agent_id | sha256_hex(json_marshal(ops)) | exp
 - `recipe` 严格白名单字段：`executor`、`host`、`docker`、`healthcheck`、`env_files`、`precheck`、`retain_releases`，出现其他字段直接拒绝。
 - `executor=host`：
   - `host.strategy` 只能为 `process` 或 `systemd`；
-  - `systemd` 时 `host.unit` 必须匹配 `^geelato-app@[a-z0-9][a-z0-9._-]{0,63}$`；
-  - `process` 时 `host.jar` 默认 `app.jar`，且为不带路径分隔符的普通文件名。
+  - `systemd` 时 `host.unit` 必须匹配 `^geelato-app@[a-z0-9][a-z0-9._-]{0,63}$`，且禁止 `host.runtime` / `host.entry`；
+  - `process` 时 `host.runtime` 可选：空或 `java`（默认）、`node`、`go`；其他值拒绝；
+  - `java`（含未写 `runtime`）：`host.jar` 默认 `app.jar`，且为不带路径分隔符的普通文件名；`host.entry` 必须为空；
+  - `node` / `go`：`host.entry` 必填且为普通文件名（`node` 如 `server.js`，`go` 为可执行文件名如 `app`）；`host.jar` 必须为空；
+  - `env_files` 中的密钥与 JVM/Node/Go 进程环境均会注入；`java` 使用 `JVM_OPTS`，`node`/`go` 可通过 `run.env` / `env_files` 配置运行时环境变量。
 - `executor=docker`：`docker.compose_file` 必填且为普通文件名（不能含 `/`、`\`、`:`，不能是 `.`/`..`）。
 - `healthcheck.type` 为 `http`、`tcp` 或 `systemd`：
   - `http`/`tcp`：`port` 1–65535；`http.path` 默认 `/actuator/health` 且必须以 `/` 开头；
@@ -170,11 +173,11 @@ precheck → download → unpack → switch → reload → healthcheck → clean
 
 | 阶段 | 动作 | 失败影响 |
 |---|---|---|
-| `precheck` | 检查磁盘剩余空间、`env_files` 是否存在、process 策略下 java 是否可用 | 无副作用 |
+| `precheck` | 检查磁盘剩余空间、`env_files` 是否存在；process 策略按 `host.runtime` 检查 `java` / `node` 可用（`go` 无外部运行时要求） | 无副作用 |
 | `download` | 流式写入 `incoming/<job-id>.part` 并计算 sha256、校验大小与摘要 | 无副作用 |
-| `unpack` | 解压到临时目录再改名到 `releases/<version>`，写入 `.artifact-sha256` 标记；拒绝路径穿越/链接条目；校验必需文件存在 | 无副作用 |
+| `unpack` | 解压到临时目录再改名到 `releases/<version>`，写入 `.artifact-sha256` 标记；拒绝路径穿越/链接条目；按运行方式校验 `host.jar`（java）或 `host.entry`（node/go）存在 | 无副作用 |
 | `switch` | 记录原 `current` 指向（回滚锚点），再切换 `current` 到新版本 | 无副作用 |
-| `reload` | 按策略重启：process 自管进程 / systemd / docker compose | 触发回滚 |
+| `reload` | 按策略重启：process 自管进程（`java -jar current/<jar>` / `node current/<entry>` / 直接执行 `current/<entry>`） / systemd / docker compose | 触发回滚 |
 | `healthcheck` | 按配置间隔重试探测，直到健康或次数用尽 | 触发回滚 |
 | `cleanup` | 清理旧版本与临时文件，保留 `current` 指向版本与本次版本 | 不影响部署结果 |
 | `rollback` | 把 `current` 切回锚点版本并重启、健康检查；首次部署无锚点时只停止应用并报 `no previous version to roll back to` | - |

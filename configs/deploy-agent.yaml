@@ -45,7 +45,8 @@ runtime:
   lease_renew_sec: 30
   # 单个任务的最长执行时间（秒），超时按失败处理并触发回滚
   job_timeout_sec: 600
-  # java 可执行文件，recipe 采用 process 策略时使用
+  # java 可执行文件，recipe 采用 process 策略且 runtime=java（默认）时使用
+  # process 策略还支持 recipe.host.runtime=node（使用 PATH 中的 node）或 go（直接执行 entry 可执行文件）
   java_bin: java
 
 ops:

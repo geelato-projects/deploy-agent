@@ -1,0 +1,37 @@
+{
+  "id": "debug-node-0001",
+  "attempt": 1,
+  "type": "deploy",
+  "agent_id": "debug-local",
+  "app": "node-demo",
+  "version": "1.0.0",
+  "artifact": {
+    "id": "node-demo@1.0.0",
+    "sha256": "945a2dada89a204869c0df2d56dcdd8585f0bf337bc0f618eba8f9fddffac941",
+    "size": 651,
+    "download_url": "./artifact.tar.gz"
+  },
+  "recipe": {
+    "executor": "host",
+    "host": {
+      "strategy": "process",
+      "jar": "",
+      "runtime": "node",
+      "entry": "server.js"
+    },
+    "healthcheck": {
+      "type": "http",
+      "port": 18102,
+      "path": "/actuator/health",
+      "interval_sec": 1,
+      "retries": 15
+    },
+    "env_files": [],
+    "precheck": {
+      "min_free_disk_mb": 64
+    },
+    "retain_releases": 3
+  },
+  "exp": 0,
+  "signature": ""
+}

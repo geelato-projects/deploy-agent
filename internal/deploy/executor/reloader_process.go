@@ -15,11 +15,15 @@ import (
 	"github.com/geelato/deploy-agent/internal/deploy/api"
 )
 
-// processReloader 由 Agent 自己拉起并管理应用进程：java $JVM_OPTS -jar current/<jar>。
-// 适合开发机和尚未接入 systemd 的机器。命令按固定模板拼出，recipe 里没有 shell 字符串。
+// processReloader 由 Agent 自己拉起并管理应用进程。
+// 支持的运行方式：java（$JVM_OPTS -jar current/<jar>）、node（node current/<entry>）、
+// go（直接执行 current/<entry> 可执行文件）。命令按固定模板拼出，recipe 里没有 shell 字符串。
 type processReloader struct {
-	job     *api.Job
-	javaBin string
+	job *api.Job
+	// runtime 为 java / node / go；配置未写时按 java 处理
+	runtime string
+	// bin 是 java/node 运行时可执行文件；go 直接执行 release 里的 entry
+	bin string
 	// image 应用进程的镜像名，停止前用来确认 pid 没有被别的进程复用
 	image   string
 	secrets []string
@@ -27,16 +31,33 @@ type processReloader struct {
 }
 
 func newProcessReloader(job *api.Job, opt Options, log *slog.Logger) *processReloader {
-	javaBin := opt.JavaBin
-	image := filepath.Base(javaBin)
-	if resolved, err := exec.LookPath(javaBin); err == nil {
-		javaBin = resolved
-		image = filepath.Base(resolved)
-	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return &processReloader{job: job, javaBin: javaBin, image: image, log: log}
+	rt := job.Recipe.Host.EffectiveRuntime()
+	r := &processReloader{job: job, runtime: rt, log: log}
+	switch rt {
+	case api.RuntimeJava:
+		javaBin := opt.JavaBin
+		if javaBin == "" {
+			javaBin = "java"
+		}
+		r.bin = resolveExecutable(javaBin)
+		r.image = filepath.Base(r.bin)
+	case api.RuntimeNode:
+		r.bin = resolveExecutable("node")
+		r.image = filepath.Base(r.bin)
+	case api.RuntimeGo:
+		r.image = filepath.Base(job.Recipe.Host.Entry)
+	}
+	return r
+}
+
+func resolveExecutable(name string) string {
+	if resolved, err := exec.LookPath(name); err == nil {
+		return resolved
+	}
+	return name
 }
 
 func (r *processReloader) Reload(ctx context.Context, appDir string) (string, error) {
@@ -52,7 +73,7 @@ func (r *processReloader) Stop(ctx context.Context, appDir string) error {
 		r.log.Debug("process stop skipped: no pid", "app", r.job.App, "app_dir", appDir)
 		return err
 	}
-	r.log.Debug("process stop", "app", r.job.App, "pid", pid, "image", r.image, "app_dir", appDir)
+	r.log.Debug("process stop", "app", r.job.App, "pid", pid, "runtime", r.runtime, "image", r.image, "app_dir", appDir)
 	if err := stopPID(ctx, pid, r.image); err != nil {
 		return err
 	}
@@ -80,22 +101,35 @@ func (r *processReloader) start(appDir string) (string, error) {
 	}
 	defer out.Close()
 
-	// 不用 CommandContext：应用进程不能随任务上下文一起结束
-	jvmArgs := jvmOpts(env)
-	jarPath := filepath.Join(cur, r.job.Recipe.Host.Jar)
-	logOpts := make([]string, len(jvmArgs))
-	copy(logOpts, jvmArgs)
-	for i, opt := range logOpts {
-		for _, secret := range r.secrets {
-			if len(secret) >= 4 {
-				opt = strings.ReplaceAll(opt, secret, "***")
-			}
-		}
-		logOpts[i] = opt
+	// 应用以 shared 为工作目录启动，release 路径必须先转为绝对路径，
+	// 否则相对的 cur（<appDir>/current）在 cmd.Dir 变化后会指向错误的位置。
+	absCur, err := filepath.Abs(cur)
+	if err != nil {
+		return "", err
 	}
-	r.log.Debug("process start", "app", r.job.App, "job", r.job.ID, "java_bin", r.javaBin,
-		"jar", jarPath, "jvm_opts", logOpts, "working_dir", shared)
-	cmd := exec.Command(r.javaBin, append(jvmArgs, "-jar", jarPath)...)
+
+	var cmd *exec.Cmd
+	// 不用 CommandContext：应用进程不能随任务上下文一起结束
+	switch r.runtime {
+	case api.RuntimeJava:
+		jvmArgs := jvmOpts(env)
+		jarPath := filepath.Join(absCur, r.job.Recipe.Host.Jar)
+		r.log.Debug("process start", "app", r.job.App, "job", r.job.ID, "runtime", r.runtime, "java_bin", r.bin,
+			"jar", jarPath, "jvm_opts", r.redactAll(jvmArgs), "working_dir", shared)
+		cmd = exec.Command(r.bin, append(jvmArgs, "-jar", jarPath)...)
+	case api.RuntimeNode:
+		entry := filepath.Join(absCur, r.job.Recipe.Host.Entry)
+		r.log.Debug("process start", "app", r.job.App, "job", r.job.ID, "runtime", r.runtime, "node_bin", r.bin,
+			"entry", entry, "working_dir", shared)
+		cmd = exec.Command(r.bin, entry)
+	case api.RuntimeGo:
+		entry := filepath.Join(absCur, r.job.Recipe.Host.Entry)
+		r.log.Debug("process start", "app", r.job.App, "job", r.job.ID, "runtime", r.runtime,
+			"entry", entry, "working_dir", shared)
+		cmd = exec.Command(entry)
+	default:
+		return "", fmt.Errorf("unsupported process runtime %q", r.runtime)
+	}
 	cmd.Dir = shared
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout = out
@@ -110,8 +144,22 @@ func (r *processReloader) start(appDir string) (string, error) {
 	if err := os.WriteFile(pidFile(appDir), []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
 		return "", err
 	}
-	r.log.Debug("process started", "app", r.job.App, "pid", pid, "jar", jarPath)
+	r.log.Debug("process started", "app", r.job.App, "runtime", r.runtime, "pid", pid)
 	return fmt.Sprintf("pid %d started", pid), nil
+}
+
+// redactAll 返回打了密钥码的副本，避免 JVM 参数等日志泄露 env_files 的取值
+func (r *processReloader) redactAll(values []string) []string {
+	out := make([]string, len(values))
+	for i, value := range values {
+		for _, secret := range r.secrets {
+			if len(secret) >= 4 {
+				value = strings.ReplaceAll(value, secret, "***")
+			}
+		}
+		out[i] = value
+	}
+	return out
 }
 
 func pidFile(appDir string) string {

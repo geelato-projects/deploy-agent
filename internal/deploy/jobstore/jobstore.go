@@ -73,6 +73,31 @@ func Create(baseDir, jobID string) (*Dir, error) {
 	return &Dir{path: dirPath, agentLog: agentLog, taskLog: taskLog}, nil
 }
 
+// OpenExisting 打开已有任务目录（调试模式直接使用用户指定目录，不创建随机子目录）。
+// agent.log / task.log 每次打开时覆盖写入；job.json 由调用方读取，不会被修改。
+func OpenExisting(dir string) (*Dir, error) {
+	if dir == "" {
+		return nil, errors.New("job directory is empty")
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("stat job dir %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("job path %s is not a directory", dir)
+	}
+	agentLog, err := os.OpenFile(filepath.Join(dir, AgentLog), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", AgentLog, err)
+	}
+	taskLog, err := os.OpenFile(filepath.Join(dir, TaskLog), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		agentLog.Close()
+		return nil, fmt.Errorf("open %s: %w", TaskLog, err)
+	}
+	return &Dir{path: dir, agentLog: agentLog, taskLog: taskLog}, nil
+}
+
 func randomHex(n int) (string, error) {
 	buf := make([]byte, n)
 	if _, err := rand.Read(buf); err != nil {

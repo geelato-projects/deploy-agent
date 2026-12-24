@@ -80,6 +80,10 @@ const (
 	StrategyProcess = "process"
 	StrategySystemd = "systemd"
 
+	RuntimeJava = "java"
+	RuntimeNode = "node"
+	RuntimeGo   = "go"
+
 	HealthHTTP    = "http"
 	HealthTCP     = "tcp"
 	HealthSystemd = "systemd"
@@ -159,6 +163,18 @@ type HostConfig struct {
 	Strategy string `json:"strategy"`
 	Unit     string `json:"unit"`
 	Jar      string `json:"jar"`
+	// Runtime process 策略的运行方式：空或 java（默认）、node、go
+	Runtime string `json:"runtime,omitempty"`
+	// Entry node 为入口脚本（如 server.js），go 为可执行文件名；runtime=node/go 时必填
+	Entry string `json:"entry,omitempty"`
+}
+
+// EffectiveRuntime 返回 process 策略实际使用的运行方式；空值兼容旧任务的 java。
+func (h HostConfig) EffectiveRuntime() string {
+	if h.Runtime == "" {
+		return RuntimeJava
+	}
+	return h.Runtime
 }
 
 // DockerConfig 容器执行器配置
@@ -401,12 +417,33 @@ func (r *Recipe) Validate() error {
 			if !unitPattern.MatchString(r.Host.Unit) {
 				return fmt.Errorf("invalid host.unit %q", r.Host.Unit)
 			}
-		case StrategyProcess:
-			if r.Host.Jar == "" {
-				r.Host.Jar = "app.jar"
+			if r.Host.Runtime != "" || r.Host.Entry != "" {
+				return errors.New("host.runtime and host.entry are only allowed with host.strategy=process")
 			}
-			if err := validateFileName(r.Host.Jar, "host.jar"); err != nil {
-				return err
+		case StrategyProcess:
+			switch r.Host.EffectiveRuntime() {
+			case RuntimeJava:
+				if r.Host.Entry != "" {
+					return fmt.Errorf("invalid host.entry %q: only allowed with node/go runtime", r.Host.Entry)
+				}
+				if r.Host.Jar == "" {
+					r.Host.Jar = "app.jar"
+				}
+				if err := validateFileName(r.Host.Jar, "host.jar"); err != nil {
+					return err
+				}
+			case RuntimeNode, RuntimeGo:
+				if r.Host.Jar != "" {
+					return fmt.Errorf("host.jar is only allowed with java runtime, got %q", r.Host.Jar)
+				}
+				if r.Host.Entry == "" {
+					return fmt.Errorf("host.entry is required for %s runtime", r.Host.Runtime)
+				}
+				if err := validateFileName(r.Host.Entry, "host.entry"); err != nil {
+					return err
+				}
+			default:
+				return fmt.Errorf("invalid host.runtime %q", r.Host.Runtime)
 			}
 		default:
 			return fmt.Errorf("invalid host.strategy %q", r.Host.Strategy)
@@ -479,6 +516,21 @@ func (r *Recipe) ValidateUninstall() error {
 	case ExecutorHost:
 		switch r.Host.Strategy {
 		case StrategyProcess:
+			switch r.Host.EffectiveRuntime() {
+			case RuntimeJava:
+				if r.Host.Entry != "" {
+					return fmt.Errorf("invalid host.entry %q: only allowed with node/go runtime", r.Host.Entry)
+				}
+			case RuntimeNode, RuntimeGo:
+				if r.Host.Entry == "" {
+					return fmt.Errorf("host.entry is required for %s runtime", r.Host.Runtime)
+				}
+				if err := validateFileName(r.Host.Entry, "host.entry"); err != nil {
+					return err
+				}
+			default:
+				return fmt.Errorf("invalid host.runtime %q", r.Host.Runtime)
+			}
 		case StrategySystemd:
 			if !unitPattern.MatchString(r.Host.Unit) {
 				return fmt.Errorf("invalid host.unit %q", r.Host.Unit)

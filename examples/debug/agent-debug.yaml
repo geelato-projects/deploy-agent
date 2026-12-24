@@ -1,0 +1,39 @@
+# Agent 调试模式配置：不连接面板，只按 --dir 执行任务目录里的 job.json
+# 用法：deploy-agent debug --config examples/debug/agent-debug.yaml --dir examples/debug/java
+panel:
+  url: http://127.0.0.1:8081
+  enrollment_token: ""
+
+paths:
+  # 调试模式不使用 data_dir 存任务库/身份；apps_root 用于部署示例应用
+  data_dir: .run/debug/data
+  apps_root: .run/debug/apps
+  secrets_dir: .run/debug/secrets
+
+agent:
+  roles: [deploy]
+
+runtime:
+  heartbeat_interval_sec: 15
+  claim_hold_sec: 25
+  lease_ttl_sec: 60
+  lease_renew_sec: 30
+  job_timeout_sec: 120
+  java_bin: java
+
+ops:
+  max_concurrent: 1
+  approval_timeout_sec: 600
+  poll_interval_sec: 2
+  safety:
+    dry_run_enabled: true
+    # 调试 ops 任务时改成要操作目录的绝对路径白名单
+    whitelist_paths: []
+    blocked_patterns: ["rm -rf", "mkfs", "shutdown"]
+    approval_risk_levels: [HIGH, CRITICAL]
+
+logging:
+  level: debug
+  file: ""
+  max_size_mb: 50
+  max_backups: 5

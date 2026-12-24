@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -32,6 +33,7 @@ import (
 	"github.com/geelato/deploy-agent/internal/deploy/api"
 	"github.com/geelato/deploy-agent/internal/deploy/artifact"
 	"github.com/geelato/deploy-agent/internal/deploy/config"
+	"github.com/geelato/deploy-agent/internal/deploy/debugrun"
 	"github.com/geelato/deploy-agent/internal/deploy/executor"
 	"github.com/geelato/deploy-agent/internal/deploy/logging"
 	"github.com/geelato/deploy-agent/internal/deploy/mockpanel"
@@ -68,6 +70,8 @@ func main() {
 		err = runDemo(os.Args[2:])
 	case "serve":
 		err = runServe(os.Args[2:])
+	case "debug":
+		err = runDebug(os.Args[2:])
 	case "jobs":
 		err = runJobs(os.Args[2:])
 	case "pack":
@@ -94,6 +98,9 @@ func usage() {
                      在本机跑一遍部署最小闭环：mock 面板 + Agent + 三个版本的模拟 jar
   deploy-agent serve [--config FILE]
                      连接控制面板，常驻运行（默认优先读取 /etc/geelato/agent.yaml）
+  deploy-agent debug --dir DIR [--config FILE]
+                     调试模式：执行任务目录里的 job.json，写出 agent.log/task.log/result.json
+                     （跳过签名、过期时间与角色限制；不连接面板、不写生产任务库）
   deploy-agent jobs  [--config FILE | --data-dir DIR] list | show <job-id>
                      查看本地任务记录
   deploy-agent pack  --jar FILE --app NAME --version VER [--env KEY=VALUE ...] [--out DIR]
@@ -143,6 +150,73 @@ func runServe(args []string) error {
 	}
 	defer agent.Close()
 	return agent.Run(ctx)
+}
+
+// ---------- debug ----------
+
+// runDebug 以调试模式执行指定目录里的 job.json：
+// 跳过签名/过期时间/角色限制，不连接面板，不写生产本地库与身份文件。
+func runDebug(args []string) error {
+	fs := flag.NewFlagSet("debug", flag.ContinueOnError)
+	configPath := fs.String("config", "", "配置文件路径（默认优先 /etc/geelato/agent.yaml，其次 configs/deploy-agent.yaml）")
+	dir := fs.String("dir", "", "任务目录（必填，目录内需要预先放置 job.json）")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*dir) == "" {
+		return errors.New("debug 模式必须用 --dir 指定任务目录")
+	}
+	absDir, err := filepath.Abs(*dir)
+	if err != nil {
+		return err
+	}
+	path := resolveServeConfigPath(*configPath)
+	cfg, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	log, closeLog, err := newLogger(cfg.Logging)
+	if err != nil {
+		return err
+	}
+	defer closeLog()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	res, err := debugrun.Run(ctx, cfg, absDir, log)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("任务目录: %s\n", absDir)
+	fmt.Printf("任务:     %s\n", jobIDFromDebugDir(absDir))
+	fmt.Printf("状态:     %s\n", res.Status)
+	if res.Summary != "" {
+		fmt.Printf("摘要:     %s\n", res.Summary)
+	}
+	if res.Error != "" {
+		fmt.Printf("错误:     %s\n", res.Error)
+	}
+	fmt.Printf("日志:     %s, %s\n", filepath.Join(absDir, "agent.log"), filepath.Join(absDir, "task.log"))
+	fmt.Printf("结果:     %s\n", filepath.Join(absDir, "result.json"))
+	if res.Status != api.StatusSucceeded {
+		return fmt.Errorf("debug 任务执行失败: %s", res.Error)
+	}
+	return nil
+}
+
+// jobIDFromDebugDir 仅用于终端展示：优先从 result 目录的 job.json 里读任务 ID
+func jobIDFromDebugDir(dir string) string {
+	raw, err := os.ReadFile(filepath.Join(dir, "job.json"))
+	if err != nil {
+		return "-"
+	}
+	var j struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(raw, &j) != nil || j.ID == "" {
+		return "-"
+	}
+	return j.ID
 }
 
 // ---------- demo ----------
