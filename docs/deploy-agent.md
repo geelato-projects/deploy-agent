@@ -127,7 +127,8 @@ sudo ./deploy/systemd/install.sh \
   --binary ./deploy-agent
 ```
 
-- 不传 `--config` 时按参数生成 `/etc/geelato-agent/config.yaml`；也可 `--config custom.yaml` 直接用现成配置。
+- 不传 `--config` 时按参数生成 `/etc/geelato/agent.yaml`（目录 `root:geelato 0750`，文件 `root:geelato 0640`）；也可 `--config custom.yaml` 直接使用现成配置（会被复制到 `/etc/geelato/agent.yaml`）。
+- systemd 服务以 `deploy-agent serve --config /etc/geelato/agent.yaml` 启动；手工执行 `deploy-agent serve` 时也会优先读取 `/etc/geelato/agent.yaml`（不存在时回退 `configs/deploy-agent.yaml`）。
 - 只装 `deploy` 时无需 `--whitelist-paths`；脚本按角色只创建需要的目录。
 - 安装需要 root；运行用户默认为 `geelato`，可通过 `--user` 覆盖。
 

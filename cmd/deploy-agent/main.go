@@ -93,7 +93,7 @@ func usage() {
   deploy-agent demo  [--workdir DIR] [--addr HOST:PORT] [--mock-jar FILE] [--app-port PORT]
                      在本机跑一遍部署最小闭环：mock 面板 + Agent + 三个版本的模拟 jar
   deploy-agent serve [--config FILE]
-                     连接控制面板，常驻运行
+                     连接控制面板，常驻运行（默认优先读取 /etc/geelato/agent.yaml）
   deploy-agent jobs  [--config FILE | --data-dir DIR] list | show <job-id>
                      查看本地任务记录
   deploy-agent pack  --jar FILE --app NAME --version VER [--env KEY=VALUE ...] [--out DIR]
@@ -103,14 +103,27 @@ func usage() {
 
 // ---------- serve ----------
 
+const defaultInstalledConfigPath = "/etc/geelato/agent.yaml"
+
+func resolveServeConfigPath(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if _, err := os.Stat(defaultInstalledConfigPath); err == nil {
+		return defaultInstalledConfigPath
+	}
+	return "configs/deploy-agent.yaml"
+}
+
 func runServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	configPath := fs.String("config", "configs/deploy-agent.yaml", "配置文件路径")
+	configPath := fs.String("config", "", "配置文件路径（默认优先 /etc/geelato/agent.yaml，其次 configs/deploy-agent.yaml）")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	path := resolveServeConfigPath(*configPath)
 
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.Load(path)
 	if err != nil {
 		return err
 	}
@@ -119,7 +132,7 @@ func runServe(args []string) error {
 		return err
 	}
 	defer closeLog()
-	log.Info("starting deploy agent", "version", version.Version, "build_time", version.BuildTime, "config", *configPath,
+	log.Info("starting deploy agent", "version", version.Version, "build_time", version.BuildTime, "config", path,
 		"log_level", cfg.Logging.Level, "log_file", cfg.Logging.File)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -11,7 +11,7 @@
 #
 # 说明：
 #   - --roles 决定加载哪些职责：deploy（部署）、ops（运维），可同时启用
-#   - 不传 --config 时脚本按参数生成 /etc/geelato-agent/config.yaml
+#   - 不传 --config 时脚本按参数生成 /etc/geelato/agent.yaml
 #   - 启用 ops 时必须提供 --whitelist-paths（绝对路径，逗号分隔），否则生成默认 apps_root
 #   - --agent-url 用于从 Git 仓库（或 HTTP 地址）下载 Agent 二进制；不传时使用 --binary 本地文件
 set -euo pipefail
@@ -31,7 +31,7 @@ WHITELIST_PATHS=""
 ALLOWED_SERVICES=""
 SVC_USER="geelato"
 INSTALL_DIR="/opt/geelato-agent"
-CONFIG_DIR="/etc/geelato-agent"
+CONFIG_DIR="/etc/geelato"
 LOG_DIR="/var/log/geelato-agent"
 SERVICE_NAME="geelato-agent"
 TMP_DIR=""
@@ -138,13 +138,15 @@ if printf ',%s,' "$ROLES" | grep -q ',deploy,'; then
   mkdir -p "$APPS_ROOT"
 fi
 mkdir -p "$SECRETS_DIR"
+chown root:"$SVC_USER" "$CONFIG_DIR"
+chmod 0750 "$CONFIG_DIR"
 
 # 3. 安装二进制与配置
 BIN="$INSTALL_DIR/deploy-agent"
 info "安装二进制到 $BIN"
 cp "$SRC_BIN" "$BIN"
 chmod 0755 "$BIN"
-CONFIG_FILE="$CONFIG_DIR/config.yaml"
+CONFIG_FILE="$CONFIG_DIR/agent.yaml"
 if [ -n "$SRC_CFG" ]; then
   cp "$SRC_CFG" "$CONFIG_FILE"
 else
