@@ -150,13 +150,14 @@ type Artifact struct {
 
 // Recipe 部署说明书，字段全部在白名单内
 type Recipe struct {
-	Executor       string       `json:"executor"`
-	Host           HostConfig   `json:"host"`
-	Docker         DockerConfig `json:"docker"`
-	Healthcheck    Healthcheck  `json:"healthcheck"`
-	EnvFiles       []string     `json:"env_files"`
-	Precheck       Precheck     `json:"precheck"`
-	RetainReleases int          `json:"retain_releases"`
+	Executor       string            `json:"executor"`
+	Host           HostConfig        `json:"host"`
+	Docker         DockerConfig      `json:"docker"`
+	Env            map[string]string `json:"env,omitempty"`
+	Healthcheck    Healthcheck       `json:"healthcheck"`
+	EnvFiles       []string          `json:"env_files"`
+	Precheck       Precheck          `json:"precheck"`
+	RetainReleases int               `json:"retain_releases"`
 }
 
 // HostConfig 宿主执行器配置
@@ -279,9 +280,15 @@ type CompleteRequest struct {
 }
 
 var (
-	namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	unitPattern = regexp.MustCompile(`^geelato-app@[a-z0-9][a-z0-9._-]{0,63}$`)
-	hexPattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	namePattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	unitPattern   = regexp.MustCompile(`^geelato-app@[a-z0-9][a-z0-9._-]{0,63}$`)
+	hexPattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+)
+
+const (
+	maxRecipeEnvEntries  = 128
+	maxRecipeEnvValueLen = 4096
 )
 
 // ValidateName 校验会落到路径里的名称（应用、版本、任务 ID）
@@ -477,6 +484,10 @@ func (r *Recipe) Validate() error {
 		return fmt.Errorf("invalid executor %q", r.Executor)
 	}
 
+	if err := r.validateEnv(); err != nil {
+		return err
+	}
+
 	switch r.Healthcheck.Type {
 	case HealthHTTP, HealthTCP:
 		if r.Healthcheck.Port < 1 || r.Healthcheck.Port > 65535 {
@@ -530,9 +541,37 @@ func (r *Recipe) Validate() error {
 	return nil
 }
 
+func (r *Recipe) validateEnv() error {
+	if len(r.Env) == 0 {
+		return nil
+	}
+	allowed := (r.Executor == ExecutorHost && r.Host.Strategy == StrategyProcess) || r.Executor == ExecutorDocker
+	if !allowed {
+		return errors.New("recipe.env is only allowed with host.strategy=process or executor=docker")
+	}
+	if len(r.Env) > maxRecipeEnvEntries {
+		return fmt.Errorf("recipe.env has too many entries: %d > %d", len(r.Env), maxRecipeEnvEntries)
+	}
+	for key, value := range r.Env {
+		if !envKeyPattern.MatchString(key) {
+			return fmt.Errorf("invalid recipe.env key %q", key)
+		}
+		if len(value) > maxRecipeEnvValueLen {
+			return fmt.Errorf("recipe.env value for %q is too long: %d > %d", key, len(value), maxRecipeEnvValueLen)
+		}
+		if strings.ContainsRune(value, '\x00') {
+			return fmt.Errorf("recipe.env value for %q contains NUL", key)
+		}
+	}
+	return nil
+}
+
 // ValidateUninstall 校验卸载任务的 recipe：只需要知道怎么把应用停下来。
 // 与 Validate 不同，它不补任何默认值——卸载任务的签名 canonical 就是面板发来的原样字段。
 func (r *Recipe) ValidateUninstall() error {
+	if len(r.Env) > 0 {
+		return errors.New("recipe.env is not allowed for uninstall")
+	}
 	switch r.Executor {
 	case ExecutorHost:
 		switch r.Host.Strategy {

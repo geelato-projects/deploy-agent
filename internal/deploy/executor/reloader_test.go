@@ -97,6 +97,39 @@ func TestDockerReloadPullsThenBringsUpCompose(t *testing.T) {
 	}
 }
 
+func TestDockerReloadPassesRecipeEnvToCompose(t *testing.T) {
+	installFakeTool(t, "docker")
+	envFile := filepath.Join(t.TempDir(), "captured-env.txt")
+	t.Setenv("EXECUTOR_FAKE_ENV_KEY", "DEMO_ENV")
+	t.Setenv("EXECUTOR_FAKE_ENV_FILE", envFile)
+
+	recipe := dockerRecipe()
+	recipe.Env = map[string]string{"DEMO_ENV": "prod-value", "OTHER": "x"}
+	job := &api.Job{App: "demo", Recipe: recipe}
+	appDir := filepath.Join(t.TempDir(), "apps", "demo")
+	if err := os.MkdirAll(filepath.Join(appDir, "current"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "current", "compose.yaml"), []byte("services: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New(Options{}, quiet)
+	st := &runState{job: job, appDir: appDir, rep: &recordingReporter{}}
+	if _, err := e.reload(context.Background(), st); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatalf("fake docker did not capture env: %v", err)
+	}
+	if string(data) != "prod-value" {
+		t.Fatalf("docker compose env = %q, want prod-value", data)
+	}
+	if got := envList(recipe.Env); !equal(got, []string{"DEMO_ENV=prod-value", "OTHER=x"}) {
+		t.Fatalf("envList = %v", got)
+	}
+}
+
 func TestReloadFailureCarriesTheCommandAndItsOutput(t *testing.T) {
 	calls := installFakeTool(t, "docker")
 	t.Setenv("EXECUTOR_FAKE_TOOL_FAIL", "no configuration file provided: not found")

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -82,7 +83,7 @@ func (r *processReloader) Stop(ctx context.Context, appDir string) error {
 
 func (r *processReloader) start(appDir string) (string, error) {
 	cur := filepath.Join(appDir, "current")
-	env, secrets, err := childEnv(cur, r.job.Recipe.EnvFiles)
+	env, secrets, err := childEnv(cur, r.job.Recipe.EnvFiles, r.job.Recipe.Env)
 	if err != nil {
 		return "", err
 	}
@@ -181,27 +182,53 @@ func readPid(path string) (int, error) {
 	return pid, nil
 }
 
-// childEnv 汇总应用进程的环境变量：先 release 里的 run.env，再是 recipe 的 env_files（后者覆盖前者）
-func childEnv(cur string, envFiles []string) (env, secrets []string, err error) {
-	sources := append([]string{filepath.Join(cur, artifact.EnvFile)}, envFiles...)
-	for i, src := range sources {
-		data, err := os.ReadFile(src)
-		if i == 0 && os.IsNotExist(err) {
-			continue // 制品可以不带 run.env
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		kv, err := artifact.ParseEnv(data)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", src, err)
+// childEnv 汇总应用进程的环境变量，优先级从低到高：
+// 制品内 run.env（公开默认值） < recipe.env（任务声明的公开变量） < recipe.env_files（密钥文件，后者覆盖前者）。
+// 只把 env_files 中的取值视为密钥，供日志脱敏；recipe.env 会出现在任务协议/归档中，不能放密钥。
+// 相同 key 后者覆盖前者，最终按 key 排序输出，保证启动环境与日志稳定。
+func childEnv(cur string, envFiles []string, taskEnv map[string]string) (env, secrets []string, err error) {
+	values := make(map[string]string)
+
+	runEnvPath := filepath.Join(cur, artifact.EnvFile)
+	if data, readErr := os.ReadFile(runEnvPath); readErr == nil {
+		kv, parseErr := artifact.ParseEnv(data)
+		if parseErr != nil {
+			return nil, nil, fmt.Errorf("%s: %w", runEnvPath, parseErr)
 		}
 		for _, e := range kv {
-			env = append(env, e.Key+"="+e.Value)
-			if i > 0 {
-				secrets = append(secrets, e.Value)
-			}
+			values[e.Key] = e.Value
 		}
+	} else if !os.IsNotExist(readErr) {
+		return nil, nil, readErr
+	}
+
+	for k, v := range taskEnv {
+		values[k] = v
+	}
+
+	for _, src := range envFiles {
+		data, readErr := os.ReadFile(src)
+		if readErr != nil {
+			return nil, nil, readErr
+		}
+		kv, parseErr := artifact.ParseEnv(data)
+		if parseErr != nil {
+			return nil, nil, fmt.Errorf("%s: %w", src, parseErr)
+		}
+		for _, e := range kv {
+			values[e.Key] = e.Value
+			secrets = append(secrets, e.Value)
+		}
+	}
+
+	keys := make([]string, 0, len(values))
+	for k := range values {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	env = make([]string, 0, len(keys))
+	for _, k := range keys {
+		env = append(env, k+"="+values[k])
 	}
 	return env, secrets, nil
 }

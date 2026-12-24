@@ -134,6 +134,42 @@ func TestProcessRuntimeRecipes(t *testing.T) {
 	}
 }
 
+func TestRecipeEnvValidationAndCanonicalJSON(t *testing.T) {
+	r, err := DecodeRecipe([]byte(`{"executor":"host","host":{"strategy":"process"},"env":{"Z":"last","A":"first"},"healthcheck":{"type":"http","port":8080}}`))
+	if err != nil {
+		t.Fatalf("process env: %v", err)
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"docker":{"compose_file":""},"env":{"A":"first","Z":"last"},"healthcheck"`) {
+		t.Fatalf("env canonical json: %s", raw)
+	}
+
+	docker, err := DecodeRecipe([]byte(`{"executor":"docker","docker":{"compose_file":"compose.yaml"},"env":{"APP_ENV":"prod"},"healthcheck":{"type":"tcp","port":8080}}`))
+	if err != nil || docker.Env["APP_ENV"] != "prod" {
+		t.Fatalf("docker env: %+v err=%v", docker, err)
+	}
+
+	bad := map[string]string{
+		"systemd env":   `{"executor":"host","host":{"strategy":"systemd","unit":"geelato-app@demo"},"env":{"A":"1"},"healthcheck":{"type":"systemd"}}`,
+		"bad key":       `{"executor":"host","host":{"strategy":"process"},"env":{"1BAD":"x"},"healthcheck":{"type":"http","port":8080}}`,
+		"key with dash": `{"executor":"host","host":{"strategy":"process"},"env":{"BAD-KEY":"x"},"healthcheck":{"type":"http","port":8080}}`,
+		"nul value":     `{"executor":"host","host":{"strategy":"process"},"env":{"A":"a\u0000b"},"healthcheck":{"type":"http","port":8080}}`,
+		"number value":  `{"executor":"host","host":{"strategy":"process"},"env":{"A":1},"healthcheck":{"type":"http","port":8080}}`,
+	}
+	for name, body := range bad {
+		if _, err := DecodeRecipe([]byte(body)); err == nil {
+			t.Errorf("%s: want an error for %s", name, body)
+		}
+	}
+	tooLong := `{"executor":"host","host":{"strategy":"process"},"env":{"A":"` + strings.Repeat("x", 4097) + `"},"healthcheck":{"type":"http","port":8080}}`
+	if _, err := DecodeRecipe([]byte(tooLong)); err == nil {
+		t.Error("too long env value must be rejected")
+	}
+}
+
 func TestDecodeRecipeRejectsSystemdHealthcheckWithoutUnit(t *testing.T) {
 	_, err := DecodeRecipe([]byte(`{"executor":"host","host":{"strategy":"process"},"healthcheck":{"type":"systemd"}}`))
 	if err == nil || !strings.Contains(err.Error(), "host.unit") {

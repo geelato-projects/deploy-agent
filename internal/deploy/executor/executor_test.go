@@ -50,6 +50,11 @@ func fakeTool() {
 	defer f.Close()
 	cwd, _ := os.Getwd()
 	fmt.Fprintln(f, cwd+"\t"+strings.Join(os.Args[1:], " "))
+	if key := os.Getenv("EXECUTOR_FAKE_ENV_KEY"); key != "" {
+		if path := os.Getenv("EXECUTOR_FAKE_ENV_FILE"); path != "" {
+			_ = os.WriteFile(path, []byte(os.Getenv(key)), 0o644)
+		}
+	}
 	if failure := os.Getenv("EXECUTOR_FAKE_TOOL_FAIL"); failure != "" {
 		fmt.Fprintln(os.Stderr, failure)
 		os.Exit(1)
@@ -514,8 +519,8 @@ func TestChildEnv(t *testing.T) {
 	secret := filepath.Join(secretsDir, "demo.env")
 	os.WriteFile(secret, []byte("A=2\nDB_PASSWORD=hunter2\n"), 0o644)
 
-	env, secrets, err := childEnv(cur, []string{secret})
-	if err != nil || !equal(env, []string{"A=1", "JVM_OPTS=-Xmx64m -Xss1m", "A=2", "DB_PASSWORD=hunter2"}) {
+	env, secrets, err := childEnv(cur, []string{secret}, nil)
+	if err != nil || !equal(env, []string{"A=2", "DB_PASSWORD=hunter2", "JVM_OPTS=-Xmx64m -Xss1m"}) {
 		t.Fatalf("env %v secrets %v err=%v", env, secrets, err)
 	}
 	// env_files 里的每个取值都按密钥处理，日志里会被打码
@@ -526,15 +531,28 @@ func TestChildEnv(t *testing.T) {
 		t.Fatalf("jvmOpts %v", got)
 	}
 
-	// 制品可以不带 run.env，只靠 env_files 也能启动
+	// recipe.env 覆盖 run.env，env_files 又覆盖 recipe.env；只有 env_files 的值视为密钥
+	taskEnv := map[string]string{"A": "3", "B": "task-visible", "JVM_OPTS": "-Xmx32m -Dflag=on"}
+	env, secrets, err = childEnv(cur, []string{secret}, taskEnv)
+	if err != nil || !equal(env, []string{"A=2", "B=task-visible", "DB_PASSWORD=hunter2", "JVM_OPTS=-Xmx32m -Dflag=on"}) {
+		t.Fatalf("task env merge %v secrets %v err=%v", env, secrets, err)
+	}
+	if !equal(secrets, []string{"2", "hunter2"}) {
+		t.Fatalf("recipe.env values must not be treated as secrets: %v", secrets)
+	}
+	if got := jvmOpts(env); !equal(got, []string{"-Xmx32m", "-Dflag=on"}) {
+		t.Fatalf("jvmOpts from recipe.env %v", got)
+	}
+
+	// 制品可以不带 run.env，只靠 recipe.env / env_files 也能启动
 	os.Remove(filepath.Join(cur, artifact.EnvFile))
-	env, _, err = childEnv(cur, []string{secret})
+	env, _, err = childEnv(cur, []string{secret}, nil)
 	if err != nil || !equal(env, []string{"A=2", "DB_PASSWORD=hunter2"}) {
 		t.Fatalf("env %v err=%v", env, err)
 	}
 
 	// env_files 是部署声明的一部分，缺失即失败
-	if _, _, err = childEnv(cur, []string{filepath.Join(secretsDir, "missing.env")}); err == nil {
+	if _, _, err = childEnv(cur, []string{filepath.Join(secretsDir, "missing.env")}, nil); err == nil {
 		t.Fatal("missing env file must fail")
 	}
 }

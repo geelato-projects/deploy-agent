@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -53,10 +55,12 @@ func systemdArgs(verb, unit string) []string {
 	return []string{"sudo", "-n", "systemctl", verb, unit}
 }
 
-// dockerReloader 交给 docker compose：compose 文件随 release 走，镜像用 digest 锁定
+// dockerReloader 交给 docker compose：compose 文件随 release 走，镜像用 digest 锁定。
+// env 来自 recipe.env，传给 docker compose 子进程用于 compose 文件中的 ${VAR} 插值。
 type dockerReloader struct {
 	app         string
 	composeFile string
+	env         []string
 	log         *slog.Logger
 }
 
@@ -65,7 +69,7 @@ func (d *dockerReloader) Reload(ctx context.Context, appDir string) (string, err
 	for _, verbs := range [][]string{{"pull"}, {"up", "-d", "--remove-orphans"}} {
 		args := dockerArgs(d.app, d.composeFile, verbs...)
 		start := time.Now()
-		_, err := run(ctx, appDir, args...)
+		_, err := runWithEnv(ctx, appDir, d.env, args...)
 		if d.log != nil {
 			d.log.Debug("docker compose command", "app", d.app, "verb", strings.Join(verbs, " "),
 				"args", args, "dir", appDir, "duration_ms", time.Since(start).Milliseconds(), "ok", err == nil)
@@ -80,7 +84,7 @@ func (d *dockerReloader) Reload(ctx context.Context, appDir string) (string, err
 func (d *dockerReloader) Stop(ctx context.Context, appDir string) error {
 	args := dockerArgs(d.app, d.composeFile, "stop")
 	start := time.Now()
-	_, err := run(ctx, appDir, args...)
+	_, err := runWithEnv(ctx, appDir, d.env, args...)
 	if d.log != nil {
 		d.log.Debug("docker compose command", "app", d.app, "verb", "stop", "args", args, "dir", appDir,
 			"duration_ms", time.Since(start).Milliseconds(), "ok", err == nil)
@@ -97,11 +101,19 @@ const stopTimeout = 30 * time.Second
 
 // run 执行一条命令，argv[0] 是程序名；失败时把输出尾部带进错误信息
 func run(ctx context.Context, dir string, argv ...string) (string, error) {
+	return runWithEnv(ctx, dir, nil, argv...)
+}
+
+// runWithEnv 同 run，并将 KEY=VALUE 追加到子进程环境（同名 key 覆盖继承环境）。
+func runWithEnv(ctx context.Context, dir string, env []string, argv ...string) (string, error) {
 	if len(argv) == 0 {
 		return "", errors.New("run: empty command")
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		text := strings.TrimSpace(string(out))
@@ -111,4 +123,21 @@ func run(ctx context.Context, dir string, argv ...string) (string, error) {
 		return string(out), fmt.Errorf("%s: %w: %s", strings.Join(argv, " "), err, text)
 	}
 	return string(out), nil
+}
+
+// envList 将 recipe.env 转为排序稳定的 KEY=VALUE 列表（构建子进程环境用）。
+func envList(env map[string]string) []string {
+	if len(env) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+env[k])
+	}
+	return out
 }

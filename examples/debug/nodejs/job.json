@@ -19,6 +19,10 @@
       "runtime": "node",
       "entry": "server.js"
     },
+    "env": {
+      "NODE_ENV": "production",
+      "APP_VERSION": "1.0.0"
+    },
     "healthcheck": {
       "type": "http",
       "port": 18102,

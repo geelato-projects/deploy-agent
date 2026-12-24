@@ -130,6 +130,10 @@ bash examples/debug/go/build.sh      # 需要 Go 1.22+，默认 linux/amd64
       "runtime": "node",
       "entry": "server.js"
     },
+    "env": {
+      "NODE_ENV": "production",
+      "APP_VERSION": "1.0.0"
+    },
     "healthcheck": {
       "type": "http",
       "port": 18102,
@@ -150,4 +154,6 @@ bash examples/debug/go/build.sh      # 需要 Go 1.22+，默认 linux/amd64
 - Go / Node.js 使用 `recipe.host.runtime` + `recipe.host.entry`，此时 `host.jar` 留空；
 - Java 保持旧协议兼容（不写 `runtime` 时等价 `runtime=java`，`host.jar` 默认 `app.jar`）；
 - `env_files` 示例为空，避免依赖 `paths.secrets_dir` 下的密钥文件；实际使用时可指定绝对路径的 env 文件；
+- `recipe.env` 可声明随任务下发的公开环境变量（如 `NODE_ENV`、`APP_VERSION`）；process 策略启动应用时注入，优先级 `run.env` < `recipe.env` < `env_files`；密钥不要写入 `recipe.env`，应放 `env_files`；
+- 本示例的 Node.js 任务通过 `recipe.env` 覆盖 `APP_VERSION` / 设置 `NODE_ENV`，无需重新打包制品即可生效；
 - `signature` 与 `exp` 在调试模式被忽略，但任务协议其它字段仍严格校验。

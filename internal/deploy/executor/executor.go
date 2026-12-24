@@ -548,7 +548,7 @@ func (e *Executor) reloader(job *api.Job) reloader {
 	case r.Executor == api.ExecutorHost:
 		return &systemdReloader{unit: r.Host.Unit, log: e.log}
 	default:
-		return &dockerReloader{app: job.App, composeFile: r.Docker.ComposeFile, log: e.log}
+		return &dockerReloader{app: job.App, composeFile: r.Docker.ComposeFile, env: envList(r.Env), log: e.log}
 	}
 }
 

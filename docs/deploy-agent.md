@@ -182,9 +182,15 @@ sudo ./deploy/systemd/install.sh \
 
 制品是 `tar.gz`，文件名 `<app>@<version>.tar.gz`。仅接受普通文件与目录，拒绝路径穿越与链接条目。
 
-recipe 是严格 JSON，只允许白名单字段（`executor`、`host`、`docker`、`healthcheck`、`env_files`、`precheck`、`retain_releases`），规则与默认值与原版一致：
+recipe 是严格 JSON，只允许白名单字段（`executor`、`host`、`docker`、`env`、`healthcheck`、`env_files`、`precheck`、`retain_releases`），规则与默认值与原版一致：
 
 - `host.strategy`: `process` 或 `systemd`；`docker` 需 `docker.compose_file`。
+- `env`: 可选 `map[string]string`，任务声明的**非密钥**环境变量（随任务签名）：
+  - 仅 `host.strategy=process` 或 `executor=docker` 允许；`systemd` 需在 unit 中配置环境；
+  - key 规则 `^[A-Za-z_][A-Za-z0-9_]{0,127}$`，value 为字符串且 <= 4096 字节、不含 NUL，最多 128 项；
+  - 会出现在任务 payload / `job.json` 中，不能放密钥；密钥继续用 `env_files`；
+  - process：启动应用时注入，优先级 `run.env` < `recipe.env` < `env_files`（后者覆盖同名 key），`JVM_OPTS` 同样生效；
+  - docker：注入 `docker compose` 子进程环境，用于 Compose 文件中的 `${KEY}` 插值；容器内环境仍需 Compose `environment`/`env_file` 声明。
 - `host.strategy=process` 支持三种运行方式（`host.runtime`）：
 
   | `host.runtime` | 入口字段 | 启动命令 | 说明 |
@@ -196,7 +202,7 @@ recipe 是严格 JSON，只允许白名单字段（`executor`、`host`、`docker
   `runtime=node/go` 时 `unpack` 阶段会校验制品内是否存在 `host.entry` 指定的入口文件；
   `runtime=java` 时校验 `host.jar`。`host.entry` 为普通文件名（不含路径分隔符）。
 - `healthcheck`: `http` / `tcp` / `systemd`；默认路径 `/actuator/health`、间隔 5s、重试 12 次。
-- `env_files`: 只能引用 `paths.secrets_dir` 下的文件，取值不会出现在上报日志。
+- `env_files`: 只能引用 `paths.secrets_dir` 下的文件，仅 process 策略注入应用进程，取值不会出现在上报日志；与 `run.env`、`recipe.env` 同名时覆盖前者。
 - `precheck.min_free_disk_mb` 默认 1024；`retain_releases` 默认 5。
 
 阶段：`precheck → download → unpack → switch → reload → healthcheck → cleanup`；`switch` 之后失败触发回滚（`rollback`）。应用目录：`<apps_root>/<app>/` 下 `incoming/`、`releases/<version>/`、`current`、`shared/{logs,run}`；进程输出写入 `shared/logs/app.out`。

@@ -84,9 +84,10 @@ sha256_hex(json_marshal(recipe)) | exp
 其中 `recipe` 为**补全默认值后**的结构，序列化规则与 Go `encoding/json` 对 `api.Recipe` 的结果一致：
 
 - 字段按结构体顺序输出，无 `omitempty`；
-- `recipe` 字段顺序：`executor`、`host`、`docker`、`healthcheck`、`env_files`、`precheck`、`retain_releases`；
+- `recipe` 字段顺序：`executor`、`host`、`docker`、`env`（非空时输出）、`healthcheck`、`env_files`、`precheck`、`retain_releases`；
 - `host`：`strategy`、`unit`、`jar` 始终输出；`runtime`（`java` | `node` | `go`）与 `entry` 仅在非空时输出（`omitempty`，旧 Java recipe 不出现这两个字段，签名保持不变）；
 - `docker`：`compose_file`；
+- `env`：`map[string]string`，未提供或为空对象时省略；非空时按 key 字典序递归输出（与 Go `encoding/json` 对 map 的序列化一致），值必须是字符串；
 - `healthcheck`：`type`、`port`、`path`、`interval_sec`、`retries`；
 - `precheck`：`min_free_disk_mb`；
 - `env_files` 未提供时为 `null`，提供空数组时为 `[]`；
@@ -134,6 +135,7 @@ id | attempt | type | agent_id | sha256_hex(json_marshal(ops)) | exp
   "recipe": {
     "executor": "host",
     "host": {"strategy": "process", "jar": "app.jar"},
+    "env": {"APP_ENV": "prod", "FEATURE_FLAG": "on"},
     "healthcheck": {"type": "http", "port": 8080, "path": "/actuator/health", "interval_sec": 5, "retries": 12},
     "env_files": [],
     "precheck": {"min_free_disk_mb": 1024},
@@ -149,20 +151,28 @@ id | attempt | type | agent_id | sha256_hex(json_marshal(ops)) | exp
 - `app`、`version`、`artifact.id`、`artifact.download_url` 非空；`artifact.sha256` 为 64 位小写 hex；`artifact.size >= 0`。
 - `artifact.download_url` 必须是**完整的 `http://` 或 `https://` URL**（包含协议与 host，例如 `https://panel.example:8081/api/agent/v1/artifacts/app@1.0.0/download`）；相对路径、`file://`、`ftp://` 或其他无 host 的值一律拒绝。Agent 直接请求该 URL，不再自行拼接面板 base URL。
   - 例外：本地 `debug` 调试模式单独允许本地路径 / `file://` / 相对任务目录的路径，见 `docs/deploy-agent.md` 调试模式说明。
-- `recipe` 严格白名单字段：`executor`、`host`、`docker`、`healthcheck`、`env_files`、`precheck`、`retain_releases`，出现其他字段直接拒绝。
+- `recipe` 严格白名单字段：`executor`、`host`、`docker`、`env`、`healthcheck`、`env_files`、`precheck`、`retain_releases`，出现其他字段直接拒绝。
+- `env` 为任务携带的**非密钥**环境变量（`map[string]string`，可省略）：
+  - 仅允许 `executor=host` 且 `host.strategy=process`，或 `executor=docker`；`systemd` 等其他组合禁止；
+  - key 必须匹配 `^[A-Za-z_][A-Za-z0-9_]{0,127}$`；value 必须是字符串、长度不超过 4096 字节、不能包含 NUL；最多 128 项；
+  - `recipe.env` 会出现在签名任务、面板任务 payload、任务目录 `job.json` 和日志上下文中，**不能存放密钥**；密钥请使用 `env_files`；
+  - process 策略：在 `reload` 启动应用时注入应用进程环境，优先级为 **制品 `run.env` < `recipe.env` < `env_files`**（后者覆盖同名 key）；`JVM_OPTS` 等变量同样生效；只影响应用进程，不修改 Agent 或宿主机的全局环境；
+  - Docker 策略：传入 `docker compose` 子进程环境，用于 Compose 文件中的 `${KEY}` 插值；容器内环境变量仍需 Compose 的 `environment` / `env_file` 引用 `${KEY}` 或使用制品内 `run.env`。`recipe.env` 不会自动注入容器内部，`env_files` 也不会注入 Docker CLI 或容器；
+  - 未提供或空对象不参与签名序列化，旧 Java 任务签名保持兼容。
 - `executor=host`：
   - `host.strategy` 只能为 `process` 或 `systemd`；
-  - `systemd` 时 `host.unit` 必须匹配 `^geelato-app@[a-z0-9][a-z0-9._-]{0,63}$`，且禁止 `host.runtime` / `host.entry`；
+  - `systemd` 时 `host.unit` 必须匹配 `^geelato-app@[a-z0-9][a-z0-9._-]{0,63}$`，且禁止 `host.runtime` / `host.entry` / `recipe.env`；
   - `process` 时 `host.runtime` 可选：空或 `java`（默认）、`node`、`go`；其他值拒绝；
   - `java`（含未写 `runtime`）：`host.jar` 默认 `app.jar`，且为不带路径分隔符的普通文件名；`host.entry` 必须为空；
   - `node` / `go`：`host.entry` 必填且为普通文件名（`node` 如 `server.js`，`go` 为可执行文件名如 `app`）；`host.jar` 必须为空；
-  - `env_files` 中的密钥与 JVM/Node/Go 进程环境均会注入；`java` 使用 `JVM_OPTS`，`node`/`go` 可通过 `run.env` / `env_files` 配置运行时环境变量。
-- `executor=docker`：`docker.compose_file` 必填且为普通文件名（不能含 `/`、`\`、`:`，不能是 `.`/`..`）。
+  - `env_files` 中的密钥与 JVM/Node/Go 进程环境均会注入；`java` 使用 `JVM_OPTS`，`node`/`go` 可通过 `run.env` / `recipe.env` / `env_files` 配置运行时环境变量。
+- `executor=docker`：`docker.compose_file` 必填且为普通文件名（不能含 `/`、`\`、`:`，不能是 `.`/`..`）；可配置 `recipe.env` 用于 Compose `${KEY}` 插值。
 - `healthcheck.type` 为 `http`、`tcp` 或 `systemd`：
   - `http`/`tcp`：`port` 1–65535；`http.path` 默认 `/actuator/health` 且必须以 `/` 开头；
   - `systemd`：要求 `host.unit` 非空。
 - `healthcheck.interval_sec` 默认 5，范围 1–60；`retries` 默认 12，范围 1–120。
 - `env_files` 每项必须是绝对路径且不含 `..`；实际执行时还要求位于 `paths.secrets_dir` 之下。
+- `env` 为非密钥运行时变量，使用 `run.env` / `recipe.env` / `env_files` 的优先级合并；密钥不得写入 `recipe.env`，只能放 `env_files` 指向的受限文件。
 - `precheck.min_free_disk_mb` 默认 1024，`>= 0`；`retain_releases` 默认 5，范围 1–50。
 
 ### 4.2 执行阶段
@@ -177,11 +187,11 @@ precheck → download → unpack → switch → reload → healthcheck → clean
 
 | 阶段 | 动作 | 失败影响 |
 |---|---|---|
-| `precheck` | 检查磁盘剩余空间、`env_files` 是否存在；process 策略按 `host.runtime` 检查 `java` / `node` 可用（`go` 无外部运行时要求） | 无副作用 |
+| `precheck` | 检查磁盘剩余空间、`env_files` 是否存在；process 策略按 `host.runtime` 检查 `java` / `node` 可用（`go` 无外部运行时要求）；`recipe.env` 在解码任务时已完成协议校验 | 无副作用 |
 | `download` | 流式写入 `incoming/<job-id>.part` 并计算 sha256、校验大小与摘要 | 无副作用 |
 | `unpack` | 解压到临时目录再改名到 `releases/<version>`，写入 `.artifact-sha256` 标记；拒绝路径穿越/链接条目；按运行方式校验 `host.jar`（java）或 `host.entry`（node/go）存在 | 无副作用 |
 | `switch` | 记录原 `current` 指向（回滚锚点），再切换 `current` 到新版本 | 无副作用 |
-| `reload` | 按策略重启：process 自管进程（`java -jar current/<jar>` / `node current/<entry>` / 直接执行 `current/<entry>`） / systemd / docker compose | 触发回滚 |
+| `reload` | 按策略重启：process 自管进程（`java -jar current/<jar>` / `node current/<entry>` / 直接执行 `current/<entry>`，注入合并后的 `run.env` + `recipe.env` + `env_files` 环境） / systemd / docker compose（`recipe.env` 传给 compose CLI 做 `${KEY}` 插值） | 触发回滚 |
 | `healthcheck` | 按配置间隔重试探测，直到健康或次数用尽 | 触发回滚 |
 | `cleanup` | 清理旧版本与临时文件，保留 `current` 指向版本与本次版本 | 不影响部署结果 |
 | `rollback` | 把 `current` 切回锚点版本并重启、健康检查；首次部署无锚点时只停止应用并报 `no previous version to roll back to` | - |
@@ -265,7 +275,7 @@ Docker 部署同样属于 `deploy` 角色的 `type=deploy` 任务，通过 `reci
 | `run.env` | 可选，Compose 可通过 `env_file: run.env` 引用；相对路径基于 `current/`（即解包后的版本目录）解析 |
 | 其他需要挂载/引用的文件 | Compose 中可使用相对路径引用，随版本一起发布 |
 
-说明：`recipe.env_files` 在 `precheck` 阶段会检查文件存在且位于 `paths.secrets_dir` 内，但当前 Docker 执行器不会自动把这些文件注入容器；容器环境变量应通过 Compose 的 `env_file`/`environment` 与 `current/run.env` 组合配置，密钥文件如需使用应由 Compose 以只读挂载方式引用（前提是 Agent 运行用户具备读取权限）。
+说明：`recipe.env` 会作为 `docker compose` 子进程环境变量传入，用于 Compose 文件中的 `${KEY}` 插值（例如 `environment: ["APP_ENV=${APP_ENV}"]`），不会自动注入容器内部；未在 Compose 中引用时不会生效。`recipe.env_files` 在 `precheck` 阶段会检查文件存在且位于 `paths.secrets_dir` 内，但 Docker 执行器不会自动把这些文件注入容器；容器环境变量应通过 Compose 的 `env_file`/`environment` 与 `current/run.env` 组合配置，密钥文件如需使用应由 Compose 以只读挂载方式引用（前提是 Agent 运行用户具备读取权限）。
 
 ### 4.4.4 执行阶段与 Docker 行为差异
 
@@ -277,11 +287,11 @@ Docker 部署同样属于 `deploy` 角色的 `type=deploy` 任务，通过 `reci
 | `download` | 下载并校验 sha256/size | 相同 |
 | `unpack` | 解压到临时目录再切换到 `releases/<version>`，写 `.artifact-sha256` | 只要求 `compose_file` 存在，不要求 jar；拒绝路径穿越与链接条目 |
 | `switch` | 记录原 `current` 锚点并切换 `current` | 相同 |
-| `reload` | 按策略重启 | 在应用目录依次执行：<br>`docker compose -p <app> -f current/<compose_file> pull`<br>`docker compose -p <app> -f current/<compose_file> up -d --remove-orphans`<br>工作目录为 `<apps_root>/<app>`，使用 Agent 进程环境中的 `docker` CLI，不经过 sudo；成功返回 `docker compose up to date` |
+| `reload` | 按策略重启 | 在应用目录依次执行：<br>`docker compose -p <app> -f current/<compose_file> pull`<br>`docker compose -p <app> -f current/<compose_file> up -d --remove-orphans`<br>工作目录为 `<apps_root>/<app>`，使用 Agent 进程环境中的 `docker` CLI，不经过 sudo；子进程环境额外注入 `recipe.env`（供 Compose `${KEY}` 插值）；成功返回 `docker compose up to date` |
 | `healthcheck` | 按配置间隔探测 `127.0.0.1:<port>` | 要求 Compose 将服务端口发布到宿主机 `127.0.0.1:<port>`（`ports`），否则会判为不健康 |
 | `cleanup` | 清理旧版本与临时文件 | 相同 |
-| `rollback` | 切回锚点版本并重启、健康检查 | 重新执行 `docker compose ... pull` 与 `up -d --remove-orphans`；首次部署失败时执行 `docker compose ... stop` 停止容器 |
-| `Stop`（首次部署失败/清理） | 停止应用 | `docker compose -p <app> -f current/<compose_file> stop` |
+| `rollback` | 切回锚点版本并重启、健康检查 | 重新执行 `docker compose ... pull` 与 `up -d --remove-orphans`（同样带 `recipe.env`）；首次部署失败时执行 `docker compose ... stop` 停止容器 |
+| `Stop`（首次部署失败/清理） | 停止应用 | `docker compose -p <app> -f current/<compose_file> stop`（同样带 `recipe.env`） |
 
 Docker 相关失败均按阶段失败处理：
 
