@@ -1,6 +1,8 @@
 # Deploy / Ops Agent 使用说明
 
 > 任务模型、字段校验、签名规则与 HTTP 协议的完整契约见 [task-spec.md](task-spec.md)。
+>
+> 执行结果与执行过程数据（事件、日志、审批、结果 JSON、查询端结构）的返回规范见 [task-result-spec.md](task-result-spec.md)。
 
 > **白话导读**
 >

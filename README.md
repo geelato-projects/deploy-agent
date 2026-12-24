@@ -8,6 +8,7 @@
 
 - 使用说明：[docs/deploy-agent.md](docs/deploy-agent.md)
 - 任务与协议规范：[docs/task-spec.md](docs/task-spec.md)
+- 执行结果与过程数据返回规范：[docs/task-result-spec.md](docs/task-result-spec.md)
 
 ## 快速开始
 

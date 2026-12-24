@@ -4,6 +4,8 @@
 
 本文档定义 Geelato Deploy / Ops Agent 与控制面板之间的任务模型、字段校验、签名规则、执行流程、上报协议与安全约束，是 Agent 实现与面板实现的共同契约。
 
+> 任务执行结果（`CompleteRequest`）与执行过程数据（阶段事件、日志、审批）的字段、返回格式、时序与查询端结构见 [task-result-spec.md](task-result-spec.md)。
+
 ---
 
 ## 1. 角色与范围
