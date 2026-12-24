@@ -98,10 +98,38 @@ make test-deploy           # 单元测试（含部署/运维/审批流程）
 make vet-deploy            # 静态检查
 ```
 
+## CI/CD 流水线
+
+仓库内置两条 GitHub Actions 流水线：
+
+- `.github/workflows/ci.yml`
+  - 触发：任意分支 `push`、`pull_request`、手动 `workflow_dispatch`；
+  - 执行 `go vet` 与 `go test ./... -count=1 -short`；
+  - 交叉编译 Linux amd64 / arm64 与 Windows amd64，并在每次运行中上传 Actions artifact：
+    - `deploy-agent-linux-amd64`
+    - `deploy-agent-linux-arm64`
+    - `deploy-agent-windows-amd64`
+- `.github/workflows/release.yml`
+  - 触发：推送 `v*` 标签（如 `v1.2.3`）或手动 `workflow_dispatch`；
+  - 同样先测试、再编译三个平台目标；
+  - 标签触发时创建/更新 GitHub Release，上传二进制与 `SHA256SUMS.txt`，并自动生成 Release Notes；
+  - 标签 `v1.2.3` 会把二进制内版本号写为 `1.2.3`；分支构建版本号为 `dev-<commit>`。
+
+发布新版本：
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+> 注意：面板节点安装命令默认仍从仓库 `main` 分支的 `dist/deploy-agent-linux-amd64` / `dist/deploy-agent-linux-arm64` 下载；
+> 如需固定版本发布，可从 GitHub Release 下载对应二进制，并在生成安装命令时配置 `PANEL_AGENT_GIT_REF` 指向对应 tag（tag 中需包含更新后的 `dist/` 文件）。
+
 ## 目录结构
 
 ```
 deploy-agent/
+├── .github/workflows/       # GitHub Actions：CI（push/PR 构建产物）与 Release（v* 标签发布）
 ├── cmd/deploy-agent/       # 入口：demo / serve / debug / jobs / pack
 ├── internal/
 │   ├── deploy/             # 部署与运维 Agent 实现
