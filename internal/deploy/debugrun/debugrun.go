@@ -72,7 +72,7 @@ func RunWith(ctx context.Context, cfg *config.Config, dir string, log *slog.Logg
 	if err != nil {
 		return zero, fmt.Errorf("debug: read %s: %w", filepath.Join(absDir, jobstore.JobFile), err)
 	}
-	job, err := api.DecodeJob(rawJob)
+	job, err := api.DecodeDebugJob(rawJob)
 	if err != nil {
 		return zero, fmt.Errorf("debug: %w", err)
 	}

@@ -143,11 +143,12 @@ func (c *Client) GetApproval(ctx context.Context, jobID, approvalID string) (*ap
 	return &out, nil
 }
 
-// Download 打开制品下载流，调用方负责关闭
+// Download 打开制品下载流，调用方负责关闭。
+// 任务协议要求 artifact.download_url 为完整 http(s) URL，直接按其请求，不再拼接面板 base URL。
 func (c *Client) Download(ctx context.Context, job *api.Job) (io.ReadCloser, error) {
 	u := job.Artifact.DownloadURL
-	if !strings.Contains(u, "://") {
-		u = c.base.String() + u
+	if u == "" {
+		return nil, errors.New("artifact download_url is empty")
 	}
 	start := time.Now()
 	c.log.Debug("panel artifact download start", "job", job.ID, "artifact", job.Artifact.ID, "attempt", job.Attempt)

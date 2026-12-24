@@ -386,7 +386,7 @@ func TestDownloadServesTheArtifactToRegisteredAgents(t *testing.T) {
 	}
 
 	missing := *job
-	missing.Artifact.DownloadURL = "/api/agent/v1/artifacts/nope@1.0.0/download"
+	missing.Artifact.DownloadURL = p.URL() + "/api/agent/v1/artifacts/nope@1.0.0/download"
 	if _, err := c.Download(ctx(t), &missing); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Fatalf("unknown artifact: %v", err)
 	}

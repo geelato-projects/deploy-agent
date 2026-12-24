@@ -86,12 +86,29 @@ func TestClaimRejectsAJobOutsideTheContract(t *testing.T) {
 	c := server(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"id":"job-0001","attempt":1,"type":"deploy","app":"demo","version":"1.0.0","agent_id":"agent_1",` +
-			`"artifact":{"id":"demo@1.0.0","sha256":"` + strings.Repeat("ab", 32) + `","download_url":"/d"},` +
+			`"artifact":{"id":"demo@1.0.0","sha256":"` + strings.Repeat("ab", 32) + `","download_url":"https://panel.example/d"},` +
 			`"recipe":{"executor":"host","host":{"strategy":"process"},"healthcheck":{"type":"http","port":8080}},"exp":1,"signature":"s","note":"extra"}`))
 	})
 	job, err := c.Claim(context.Background(), time.Second)
 	if err == nil || job != nil {
 		t.Fatalf("claim: %+v %v", job, err)
+	}
+}
+
+func TestDownloadRejectsRelativeURL(t *testing.T) {
+	c := server(t, func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("server must not be called for a relative download_url")
+	})
+	job := &api.Job{ID: "job-0001", Artifact: api.Artifact{ID: "demo@1.0.0", DownloadURL: "/api/agent/v1/artifacts/demo@1.0.0/download"}}
+	if body, err := c.Download(context.Background(), job); err == nil {
+		body.Close()
+		t.Fatal("relative download_url must be rejected")
+	}
+	if body, err := c.Download(context.Background(), &api.Job{ID: "job-0002"}); err == nil || !strings.Contains(err.Error(), "empty") {
+		if body != nil {
+			body.Close()
+		}
+		t.Fatalf("empty download_url error = %v", err)
 	}
 }
 

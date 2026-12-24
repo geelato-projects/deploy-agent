@@ -80,7 +80,7 @@ deploy-agent debug --config examples/debug/agent-debug.yaml --dir examples/debug
 - 不读写生产 `paths.data_dir` 下的 `deploy.db`、`audit.db`（ops 用临时审计库，结束后删除）、`identity.json`、`token`；
 - 不修改 `/etc/geelato/agent.yaml`，只在指定任务目录写出 `agent.log`、`task.log`、`result.json`（每次执行覆盖）；
 - 结果成功退出码 `0`，失败或协议错误退出码 `1`；`result.json` 与上报面板的 `CompleteResult` 结构一致；
-- `artifact.download_url` 支持 `http(s)://`、`file://`、本地绝对路径以及相对任务目录的相对路径（禁止 `..` 越出任务目录）；
+- 正式任务协议要求 `artifact.download_url` 为完整 `http(s)://` URL（含 host，见 `docs/task-spec.md`）；调试模式例外，同时支持 `file://`、本地绝对路径以及相对任务目录的路径（禁止 `..` 越出任务目录）。
 - 运维任务仍经过安全管线（路径白名单、工具校验、Dry-run、审计等）；调试模式无面板， approvals 不会自动通过；
 - 完整示例见 [`examples/debug/README.md`](../examples/debug/README.md)：Java、Node.js、Docker、Go 四类任务。
 

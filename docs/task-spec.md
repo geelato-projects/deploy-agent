@@ -127,7 +127,7 @@ id | attempt | type | agent_id | sha256_hex(json_marshal(ops)) | exp
     "id": "order-service@1.0.0",
     "sha256": "<64 位小写 hex>",
     "size": 12345,
-    "download_url": "/api/agent/v1/artifacts/order-service@1.0.0/download"
+    "download_url": "https://panel.example:8081/api/agent/v1/artifacts/order-service@1.0.0/download"
   },
   "recipe": {
     "executor": "host",
@@ -145,6 +145,8 @@ id | attempt | type | agent_id | sha256_hex(json_marshal(ops)) | exp
 校验规则：
 
 - `app`、`version`、`artifact.id`、`artifact.download_url` 非空；`artifact.sha256` 为 64 位小写 hex；`artifact.size >= 0`。
+- `artifact.download_url` 必须是**完整的 `http://` 或 `https://` URL**（包含协议与 host，例如 `https://panel.example:8081/api/agent/v1/artifacts/app@1.0.0/download`）；相对路径、`file://`、`ftp://` 或其他无 host 的值一律拒绝。Agent 直接请求该 URL，不再自行拼接面板 base URL。
+  - 例外：本地 `debug` 调试模式单独允许本地路径 / `file://` / 相对任务目录的路径，见 `docs/deploy-agent.md` 调试模式说明。
 - `recipe` 严格白名单字段：`executor`、`host`、`docker`、`healthcheck`、`env_files`、`precheck`、`retain_releases`，出现其他字段直接拒绝。
 - `executor=host`：
   - `host.strategy` 只能为 `process` 或 `systemd`；
@@ -226,7 +228,7 @@ Docker 部署同样属于 `deploy` 角色的 `type=deploy` 任务，通过 `reci
     "id": "order-service@2.1.0",
     "sha256": "<64 位小写 hex>",
     "size": 4567,
-    "download_url": "/api/agent/v1/artifacts/order-service@2.1.0/download"
+    "download_url": "https://panel.example:8081/api/agent/v1/artifacts/order-service@2.1.0/download"
   },
   "recipe": {
     "executor": "docker",
@@ -598,7 +600,8 @@ GET /api/agent/v1/artifacts/{artifact_id}/download
 Authorization: Bearer <token>
 ```
 
-- 任务中 `artifact.download_url` 可为相对路径（拼接面板 base URL）或绝对 URL。
+- 任务中 `artifact.download_url` 必须是完整的 `http(s)://` URL（含 host）；Agent 直接访问该地址并携带 `Authorization: Bearer <token>`。
+- 面板生成任务时使用 `PANEL_PUBLIC_URL`（若配置）或当前 HTTP 请求来源地址拼接完整 URL，例如 `https://panel.example:8081/api/agent/v1/artifacts/<id>/download`。
 - 下载过程边写盘边算 sha256，并与 `artifact.sha256`、`artifact.size` 比对；不一致失败且不产生切换副作用。
 
 ### 7.6 错误应答约定
@@ -686,7 +689,7 @@ Authorization: Bearer <token>
     "id": "mock-app@1.0.0",
     "sha256": "...",
     "size": 2360,
-    "download_url": "/api/agent/v1/artifacts/mock-app@1.0.0/download"
+    "download_url": "http://127.0.0.1:18090/api/agent/v1/artifacts/mock-app@1.0.0/download"
   },
   "recipe": {
     "executor": "host",

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -291,15 +292,26 @@ func ValidateName(s, what string) error {
 	return nil
 }
 
-// DecodeJob 严格解码任务：未知字段与非法取值都报错
+// DecodeJob 严格解码任务：未知字段与非法取值都报错。
+// 正式任务要求 artifact.download_url 为完整 http(s) URL。
 func DecodeJob(data []byte) (*Job, error) {
+	return decodeJob(data, false)
+}
+
+// DecodeDebugJob 严格解码调试模式任务：字段校验与正式任务一致，
+// 仅允许 artifact.download_url 使用本地路径 / file:// / 相对任务目录路径。
+func DecodeDebugJob(data []byte) (*Job, error) {
+	return decodeJob(data, true)
+}
+
+func decodeJob(data []byte, allowLocalDownloadURL bool) (*Job, error) {
 	var j Job
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&j); err != nil {
 		return nil, fmt.Errorf("decode job: %w", err)
 	}
-	if err := j.Validate(); err != nil {
+	if err := j.validate(allowLocalDownloadURL); err != nil {
 		return nil, err
 	}
 	return &j, nil
@@ -319,8 +331,12 @@ func DecodeRecipe(data []byte) (*Recipe, error) {
 	return &r, nil
 }
 
-// Validate 校验任务并补全默认值
+// Validate 校验正式面板任务并补全默认值
 func (j *Job) Validate() error {
+	return j.validate(false)
+}
+
+func (j *Job) validate(allowLocalDownloadURL bool) error {
 	if err := ValidateName(j.ID, "job id"); err != nil {
 		return err
 	}
@@ -343,6 +359,11 @@ func (j *Job) Validate() error {
 		}
 		if j.Artifact.ID == "" || j.Artifact.DownloadURL == "" {
 			return errors.New("artifact id and download_url are required")
+		}
+		if !allowLocalDownloadURL {
+			if err := validateDownloadURL(j.Artifact.DownloadURL); err != nil {
+				return err
+			}
 		}
 		return j.Recipe.Validate()
 	case TypeUninstall:
@@ -566,6 +587,21 @@ func (j *Job) SigningPayload() []byte {
 		j.Artifact.ID, j.Artifact.SHA256, strconv.FormatInt(j.Artifact.Size, 10), j.Artifact.DownloadURL,
 		hex.EncodeToString(sum[:]), strconv.FormatInt(j.Exp, 10),
 	}, "|"))
+}
+
+func validateDownloadURL(raw string) error {
+	invalid := func() error {
+		return fmt.Errorf("invalid artifact.download_url %q: must be an absolute http(s) URL", raw)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return invalid()
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if u.Host == "" || (scheme != "http" && scheme != "https") {
+		return invalid()
+	}
+	return nil
 }
 
 func validateFileName(s, what string) error {

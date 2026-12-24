@@ -45,7 +45,7 @@ func TestDecodeOpsJobRejectsBadShapes(t *testing.T) {
 			t.Errorf("ops=%s: want error", ops)
 		}
 	}
-	if _, err := DecodeJob([]byte(`{"id":"job-1","attempt":1,"type":"deploy","app":"a","version":"1.0.0","agent_id":"agent_1","artifact":{"id":"x","sha256":"` + strings.Repeat("a", 64) + `","download_url":"/d"},"recipe":{"executor":"host","host":{"strategy":"process"},"healthcheck":{"type":"http","port":80}},"ops":{"mode":"llm","description":"x"},"exp":4102444800,"signature":"c2ln"}`)); err == nil {
+	if _, err := DecodeJob([]byte(`{"id":"job-1","attempt":1,"type":"deploy","app":"a","version":"1.0.0","agent_id":"agent_1","artifact":{"id":"x","sha256":"` + strings.Repeat("a", 64) + `","download_url":"https://panel.example/d"},"recipe":{"executor":"host","host":{"strategy":"process"},"healthcheck":{"type":"http","port":80}},"ops":{"mode":"llm","description":"x"},"exp":4102444800,"signature":"c2ln"}`)); err == nil {
 		t.Fatal("deploy job with ops payload must be rejected")
 	}
 }

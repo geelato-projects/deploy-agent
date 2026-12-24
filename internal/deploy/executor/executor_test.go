@@ -187,7 +187,7 @@ func newJob(version string, data []byte, recipe api.Recipe) *api.Job {
 	sum := sha256.Sum256(data)
 	job := &api.Job{
 		ID: "job-" + version, Type: api.TypeDeploy, App: testApp, Version: version, AgentID: "agent_test",
-		Artifact: api.Artifact{ID: testApp + "@" + version, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), DownloadURL: "/download/" + version},
+		Artifact: api.Artifact{ID: testApp + "@" + version, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), DownloadURL: "https://panel.example/download/" + version},
 		Recipe:   recipe,
 	}
 	if err := job.Validate(); err != nil {

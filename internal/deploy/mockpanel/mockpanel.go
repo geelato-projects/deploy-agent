@@ -842,7 +842,7 @@ func (p *Panel) signedJob(j *job) api.Job {
 		a := p.artifacts[j.App+artifact.Sep+j.Version]
 		out.App = j.App
 		out.Version = j.Version
-		out.Artifact = api.Artifact{ID: a.ID, SHA256: a.SHA256, Size: a.Size, DownloadURL: "/api/agent/v1/artifacts/" + a.ID + "/download"}
+		out.Artifact = api.Artifact{ID: a.ID, SHA256: a.SHA256, Size: a.Size, DownloadURL: p.URL() + "/api/agent/v1/artifacts/" + a.ID + "/download"}
 		out.Recipe = j.Recipe
 	}
 	out.Signature = signer.Sign(p.priv, &out)

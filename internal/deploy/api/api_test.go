@@ -141,9 +141,11 @@ func TestDecodeRecipeRejectsSystemdHealthcheckWithoutUnit(t *testing.T) {
 	}
 }
 
+const testDownloadURL = "https://panel.example/api/agent/v1/artifacts/demo@1.0.0/download"
+
 func validJob(exp int64) []byte {
 	return []byte(`{"id":"job-0001","attempt":1,"type":"deploy","app":"demo","version":"1.0.0","agent_id":"agent_1",
-		"artifact":{"id":"demo@1.0.0","sha256":"` + shaAB + `","size":10,"download_url":"/api/agent/v1/artifacts/demo@1.0.0/download"},
+		"artifact":{"id":"demo@1.0.0","sha256":"` + shaAB + `","size":10,"download_url":"` + testDownloadURL + `"},
 		"recipe":` + minRecipe + `,"exp":` + strconv.FormatInt(exp, 10) + `,"signature":"c2ln"}`)
 }
 
@@ -162,19 +164,39 @@ func TestDecodeJobAcceptsValidJob(t *testing.T) {
 func TestDecodeJobRejectsBadJobs(t *testing.T) {
 	base := string(validJob(1 << 40))
 	bad := map[string]string{
-		"unknown field": strings.Replace(base, `"signature"`, `"note":"x","signature"`, 1),
-		"unknown type":  strings.Replace(base, `"type":"deploy"`, `"type":"shell"`, 1),
-		"missing agent": strings.Replace(base, `"agent_id":"agent_1",`, ``, 1),
-		"bad app":       strings.Replace(base, `"app":"demo"`, `"app":"../demo"`, 1),
-		"bad version":   strings.Replace(base, `"version":"1.0.0"`, `"version":"1.0.0/../../x"`, 1),
-		"bad sha":       strings.Replace(base, shaAB, "abc", 1),
-		"no download":   strings.Replace(base, `,"download_url":"/api/agent/v1/artifacts/demo@1.0.0/download"`, ``, 1),
-		"bad recipe":    strings.Replace(base, `"strategy":"process"`, `"strategy":"shell"`, 1),
+		"unknown field":    strings.Replace(base, `"signature"`, `"note":"x","signature"`, 1),
+		"unknown type":     strings.Replace(base, `"type":"deploy"`, `"type":"shell"`, 1),
+		"missing agent":    strings.Replace(base, `"agent_id":"agent_1",`, ``, 1),
+		"bad app":          strings.Replace(base, `"app":"demo"`, `"app":"../demo"`, 1),
+		"bad version":      strings.Replace(base, `"version":"1.0.0"`, `"version":"1.0.0/../../x"`, 1),
+		"bad sha":          strings.Replace(base, shaAB, "abc", 1),
+		"no download":      strings.Replace(base, `,"download_url":"`+testDownloadURL+`"`, ``, 1),
+		"relative url":     strings.Replace(base, testDownloadURL, "/api/agent/v1/artifacts/demo@1.0.0/download", 1),
+		"file url":         strings.Replace(base, testDownloadURL, "file:///tmp/artifact.tar.gz", 1),
+		"ftp url":          strings.Replace(base, testDownloadURL, "ftp://panel.example/artifact.tar.gz", 1),
+		"url without host": strings.Replace(base, testDownloadURL, "https:///artifact.tar.gz", 1),
+		"bad recipe":       strings.Replace(base, `"strategy":"process"`, `"strategy":"shell"`, 1),
 	}
 	for name, body := range bad {
 		if _, err := DecodeJob([]byte(body)); err == nil {
 			t.Errorf("%s: want an error for %s", name, body)
 		}
+	}
+}
+
+func TestDecodeDebugJobAllowsLocalDownloadURL(t *testing.T) {
+	body := []byte(strings.Replace(string(validJob(0)), testDownloadURL, "./artifact.tar.gz", 1))
+	if _, err := DecodeJob(body); err == nil {
+		t.Fatal("formal task protocol must reject relative download_url")
+	}
+	j, err := DecodeDebugJob(body)
+	if err != nil || j.Artifact.DownloadURL != "./artifact.tar.gz" {
+		t.Fatalf("DecodeDebugJob: job=%+v err=%v", j, err)
+	}
+	// 调试模式仍拒绝未知字段
+	unknown := strings.Replace(string(body), `"signature"`, `"note":"x","signature"`, 1)
+	if _, err := DecodeDebugJob([]byte(unknown)); err == nil {
+		t.Fatal("debug decode must still reject unknown fields")
 	}
 }
 
@@ -197,7 +219,7 @@ func TestSigningPayloadCoversEverySignedField(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := string(j.SigningPayload())
-	if !strings.HasPrefix(base, "job-0001|1|deploy|demo|1.0.0|agent_1|demo@1.0.0|"+shaAB+"|10|/api/agent/v1/artifacts/demo@1.0.0/download|") ||
+	if !strings.HasPrefix(base, "job-0001|1|deploy|demo|1.0.0|agent_1|demo@1.0.0|"+shaAB+"|10|"+testDownloadURL+"|") ||
 		!strings.HasSuffix(base, "|"+strconv.FormatInt(1<<40, 10)) {
 		t.Fatalf("unexpected payload %q", base)
 	}

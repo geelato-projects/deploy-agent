@@ -59,7 +59,7 @@ examples/debug/<example>/
 
 这些运行产物已加入 `.gitignore`，不会污染仓库。
 
-本地制品解析规则（`artifact.download_url`）：
+本地制品解析规则（仅调试模式；正式任务的 `download_url` 必须为完整 `http(s)://` URL，见 `docs/task-spec.md`）：
 
 1. `http://` / `https://`：直接 HTTP 下载；
 2. `file://`：读取本地文件（`file:///path/to/file`）；

@@ -19,7 +19,7 @@ func signedJob(t *testing.T) (ed25519.PublicKey, *api.Job) {
 	}
 	job := &api.Job{
 		ID: "job-0001", Type: api.TypeDeploy, App: "demo", Version: "1.0.0", AgentID: "agent_1",
-		Artifact: api.Artifact{ID: "demo@1.0.0", SHA256: strings.Repeat("ab", 32), DownloadURL: "/api/agent/v1/artifacts/demo@1.0.0/download"},
+		Artifact: api.Artifact{ID: "demo@1.0.0", SHA256: strings.Repeat("ab", 32), DownloadURL: "https://panel.example/api/agent/v1/artifacts/demo@1.0.0/download"},
 		Recipe: api.Recipe{Executor: api.ExecutorHost, Host: api.HostConfig{Strategy: api.StrategyProcess},
 			Healthcheck: api.Healthcheck{Type: api.HealthHTTP, Port: 8080}},
 		Exp: time.Now().Add(time.Hour).Unix(),
@@ -48,10 +48,12 @@ func TestVerifyRejectsTamperedJobs(t *testing.T) {
 		"agent":        func(j *api.Job) { j.AgentID = "agent_2" },
 		"artifact id":  func(j *api.Job) { j.Artifact.ID = "demo@9.9.9" },
 		"artifact sha": func(j *api.Job) { j.Artifact.SHA256 = strings.Repeat("cd", 32) },
-		"artifact url": func(j *api.Job) { j.Artifact.DownloadURL = "/api/agent/v1/artifacts/other@1/download" },
-		"recipe jar":   func(j *api.Job) { j.Recipe.Host.Jar = "other.jar" },
-		"recipe port":  func(j *api.Job) { j.Recipe.Healthcheck.Port = 9999 },
-		"recipe env":   func(j *api.Job) { j.Recipe.EnvFiles = []string{"/etc/geelato/secrets/extra.env"} },
+		"artifact url": func(j *api.Job) {
+			j.Artifact.DownloadURL = "https://panel.example/api/agent/v1/artifacts/other@1/download"
+		},
+		"recipe jar":  func(j *api.Job) { j.Recipe.Host.Jar = "other.jar" },
+		"recipe port": func(j *api.Job) { j.Recipe.Healthcheck.Port = 9999 },
+		"recipe env":  func(j *api.Job) { j.Recipe.EnvFiles = []string{"/etc/geelato/secrets/extra.env"} },
 		"recipe unit": func(j *api.Job) {
 			j.Recipe.Host = api.HostConfig{Strategy: api.StrategySystemd, Unit: "geelato-app@demo"}
 		},
