@@ -1,0 +1,86 @@
+# 部署 / 运维 Agent 配置示例（真实模式：连接控制面板）。
+#
+# 同名的环境变量优先级更高，适合容器或密钥注入：
+#   GEELATO_DEPLOY_PANEL_URL      panel.url
+#   GEELATO_DEPLOY_ENROLL_TOKEN   panel.enrollment_token
+#   GEELATO_DEPLOY_DATA_DIR       paths.data_dir
+#   GEELATO_DEPLOY_APPS_ROOT      paths.apps_root
+#   GEELATO_DEPLOY_SECRETS_DIR    paths.secrets_dir
+#   GEELATO_AGENT_ROLES           agent.roles（逗号分隔，如 deploy,ops）
+#   GEELATO_AGENT_CLOUD_KEY       ops.llm.cloud.api_key
+
+panel:
+  # 控制面板地址。Agent 只主动出站访问它，自身不监听任何端口
+  url: http://127.0.0.1:8081
+  # 首次注册用的一次性令牌，用过即失效，注册成功后可以从这里删掉
+  enrollment_token: replace-with-a-one-time-token
+
+paths:
+  # 本地状态：任务记录、任务日志、Agent 身份、审计库
+  data_dir: /var/lib/geelato-agent
+  # 应用目录，每个应用一个子目录：<apps_root>/<app>/
+  apps_root: /opt/geelato/apps
+  # recipe 的 env_files、LLM 密钥文件等只能引用这个目录下的文件
+  secrets_dir: /etc/geelato/secrets
+  # Windows 示例：
+  # data_dir: D:/geelato-agent/data
+  # apps_root: D:/geelato-agent/apps
+  # secrets_dir: D:/geelato-agent/secrets
+
+agent:
+  # 职责列表：deploy（部署）、ops（运维），可同时启用多个
+  roles: [deploy]
+  # 例如只做运维：roles: [ops]
+  # 两者都做：roles: [deploy, ops]
+
+runtime:
+  # 注册时上报的标签，面板按标签挑选部署目标
+  tags: [env=prod]
+  # 心跳间隔（秒）
+  heartbeat_interval_sec: 15
+  # 领任务时的长轮询时长（秒），面板最多把请求挂起这么久
+  claim_hold_sec: 25
+  # 任务租约（秒）：超过这个时间没有续租，面板会把任务重新派发
+  lease_ttl_sec: 60
+  lease_renew_sec: 30
+  # 单个任务的最长执行时间（秒），超时按失败处理并触发回滚
+  job_timeout_sec: 600
+  # java 可执行文件，recipe 采用 process 策略时使用
+  java_bin: java
+
+ops:
+  # 同时执行的运维任务数
+  max_concurrent: 1
+  # 高危操作等待人工审批的最长秒数
+  approval_timeout_sec: 600
+  # 轮询审批状态的间隔秒数
+  poll_interval_sec: 2
+
+  safety:
+    # 中高危任务执行前先 Dry-run；高危必须人工审批
+    dry_run_enabled: true
+    # 启用 ops 角色时必填，且必须是绝对路径。运维工具只允许操作这些目录下的文件
+    whitelist_paths: [/opt/geelato/apps, /var/log]
+    # 参数中出现这些关键字直接拒绝（防 prompt injection）
+    blocked_patterns: ["rm -rf", "mkfs", "shutdown"]
+    # 需要人工审批的危险等级
+    approval_risk_levels: [HIGH, CRITICAL]
+    # service_restart 工具允许操作的服务名白名单（空白名单 = 禁止重启任何服务）
+    allowed_services: []
+
+  llm:
+    # auto：敏感任务走本地 Ollama，其余走云端；也可固定为 cloud / local
+    router: auto
+    timeout_sec: 60
+    cloud:
+      provider: deepseek
+      api_key: ""            # 建议用 GEELATO_AGENT_CLOUD_KEY 环境变量注入
+      base_url: https://api.deepseek.com
+      model: deepseek-chat
+    local:
+      base_url: http://127.0.0.1:11434
+      model: qwen2.5-coder:14b
+
+logging:
+  # info 或 debug
+  level: info

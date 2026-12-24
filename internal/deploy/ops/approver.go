@@ -1,0 +1,89 @@
+package ops
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/geelato/deploy-agent/internal/deploy/api"
+	"github.com/geelato/deploy-agent/internal/deploy/ops/safety"
+	"github.com/geelato/deploy-agent/internal/deploy/panelclient"
+)
+
+// PanelApprover 通过面板 REST 接口创建审批并轮询结果
+type PanelApprover struct {
+	client   *panelclient.Client
+	interval time.Duration
+	timeout  time.Duration
+}
+
+// NewPanelApprover 创建 REST 审批器
+func NewPanelApprover(client *panelclient.Client, interval, timeout time.Duration) *PanelApprover {
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	if timeout <= 0 {
+		timeout = 10 * time.Minute
+	}
+	return &PanelApprover{client: client, interval: interval, timeout: timeout}
+}
+
+// Request 提交审批并阻塞等待结果，等待期间由任务租约续期协程维持占用
+func (a *PanelApprover) Request(ctx context.Context, req *safety.ApprovalRequest) (*safety.ApprovalResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, a.timeout)
+	defer cancel()
+
+	body := &api.ApprovalRequest{
+		TaskID:        req.TaskID,
+		AgentID:       req.AgentID,
+		PlanHash:      planHash(req.Tool, req.Params),
+		Tool:          req.Tool,
+		Params:        req.Params,
+		RiskLevel:     req.RiskLevel,
+		ActionSummary: req.ActionSummary,
+		DryrunResult:  req.DryrunResult,
+		AffectedPaths: req.AffectedPaths,
+	}
+	created, err := a.client.CreateApproval(ctx, req.TaskID, body)
+	if err != nil {
+		return nil, fmt.Errorf("create approval: %w", err)
+	}
+	switch created.Status {
+	case api.ApprovalApproved:
+		return &safety.ApprovalResult{Approved: true}, nil
+	case api.ApprovalRejected:
+		return &safety.ApprovalResult{Approved: false, Reason: "rejected"}, nil
+	}
+
+	ticker := time.NewTicker(a.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("approval timed out or cancelled: %w", ctx.Err())
+		case <-ticker.C:
+		}
+		st, err := a.client.GetApproval(ctx, req.TaskID, created.ApprovalID)
+		if err != nil {
+			return nil, fmt.Errorf("query approval: %w", err)
+		}
+		switch st.Status {
+		case api.ApprovalApproved:
+			return &safety.ApprovalResult{Approved: true, Approver: st.Approver, Reason: st.Reason}, nil
+		case api.ApprovalRejected, api.ApprovalExpired:
+			return &safety.ApprovalResult{Approved: false, Approver: st.Approver, Reason: st.Reason}, nil
+		}
+	}
+}
+
+func planHash(tool string, params map[string]any) string {
+	raw, _ := json.Marshal(struct {
+		Tool   string         `json:"tool"`
+		Params map[string]any `json:"params"`
+	}{tool, params})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}

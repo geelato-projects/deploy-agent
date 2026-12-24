@@ -1,0 +1,33 @@
+# 构建产物：仅提交面板节点安装脚本需要的 Linux 分发二进制
+dist/*
+!dist/deploy-agent-linux-amd64
+!dist/deploy-agent-linux-arm64
+bin/
+
+# deploy-agent demo 的本地工作目录
+.run/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# 配置中的敏感信息（实际部署时用环境变量覆盖）
+configs/*.local.yaml
+
+# 证书与密钥（运行时下发，不入库）
+certs/*.crt
+certs/*.key
+certs/*.pem
+
+# 数据库与日志
+*.db
+*.sqlite
+logs/
+
+# Go
+vendor/
+
+# 测试覆盖率
+*.out
+coverage.txt
