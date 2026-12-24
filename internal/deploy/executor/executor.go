@@ -83,6 +83,8 @@ func (e *Executor) Run(ctx context.Context, job *api.Job, rep Reporter) api.Comp
 		ctx, cancel = context.WithTimeout(ctx, e.opt.JobTimeout)
 		defer cancel()
 	}
+	e.log.Debug("deploy job start", "job", job.ID, "type", job.Type, "app", job.App, "version", job.Version,
+		"apps_root", e.opt.AppsRoot, "timeout", e.opt.JobTimeout)
 
 	st := &runState{job: job, appDir: e.appDir(job.App), rep: rep}
 	for _, s := range []step{
@@ -95,11 +97,14 @@ func (e *Executor) Run(ctx context.Context, job *api.Job, rep Reporter) api.Comp
 		{api.StageCleanup, e.cleanup},
 	} {
 		rep.Event(s.stage, api.EventStarted, "")
+		e.log.Debug("deploy stage start", "job", job.ID, "stage", s.stage)
+		stepStart := time.Now()
 		msg, err := s.run(ctx, st)
 		if err != nil {
 			msg = st.redact(err.Error())
 			rep.Event(s.stage, api.EventFailed, msg)
 			st.log("%s failed: %s", s.stage, msg)
+			e.log.Debug("deploy stage failed", "job", job.ID, "stage", s.stage, "duration_ms", time.Since(stepStart).Milliseconds(), "err", msg)
 			res.Error = s.stage + ": " + msg
 			if st.switched {
 				e.rollback(st, &res)
@@ -108,10 +113,13 @@ func (e *Executor) Run(ctx context.Context, job *api.Job, rep Reporter) api.Comp
 			return res
 		}
 		rep.Event(s.stage, api.EventSucceeded, msg)
+		e.log.Debug("deploy stage succeeded", "job", job.ID, "stage", s.stage, "duration_ms", time.Since(stepStart).Milliseconds(), "message", msg)
 	}
 	res.Status = api.StatusSucceeded
 	res.Summary = fmt.Sprintf("%s %s deployed, healthcheck passed", job.App, job.Version)
 	res.FinishedAt = time.Now().UnixMilli()
+	e.log.Debug("deploy job succeeded", "job", job.ID, "app", job.App, "version", job.Version,
+		"duration_ms", res.FinishedAt-res.StartedAt)
 	return res
 }
 
@@ -200,6 +208,7 @@ func (e *Executor) rollback(st *runState, res *api.CompleteRequest) {
 	defer cancel()
 
 	st.rep.Event(api.StageRollback, api.EventStarted, "")
+	e.log.Debug("deploy rollback start", "job", st.job.ID, "anchor", st.anchor, "failed_version", st.job.Version)
 	rb := &api.RollbackInfo{}
 	res.Rollback = rb
 	if st.anchor == "" {
@@ -264,6 +273,11 @@ func (e *Executor) precheck(ctx context.Context, st *runState) (string, error) {
 			return "", fmt.Errorf("java (%s) not found: %w", e.opt.JavaBin, err)
 		}
 		msg += ", java " + java
+		e.log.Debug("deploy precheck ok", "job", st.job.ID, "free_disk_mb", freeMB, "java", java,
+			"min_free_disk_mb", st.job.Recipe.Precheck.MinFreeDiskMB, "env_files", len(st.job.Recipe.EnvFiles))
+	} else {
+		e.log.Debug("deploy precheck ok", "job", st.job.ID, "free_disk_mb", freeMB,
+			"min_free_disk_mb", st.job.Recipe.Precheck.MinFreeDiskMB, "env_files", len(st.job.Recipe.EnvFiles))
 	}
 	return msg, nil
 }
@@ -304,6 +318,8 @@ func (e *Executor) download(ctx context.Context, st *runState) (string, error) {
 		os.Remove(st.part)
 		return "", fmt.Errorf("size mismatch: panel says %d bytes, downloaded %d", size, n)
 	}
+	e.log.Debug("deploy download ok", "job", st.job.ID, "artifact", st.job.Artifact.ID, "bytes", n,
+		"sha256", st.job.Artifact.SHA256, "part", st.part)
 	return fmt.Sprintf("%s → %s (%d bytes)", st.job.Artifact.ID, st.part, n), nil
 }
 
@@ -357,6 +373,8 @@ func (e *Executor) unpack(ctx context.Context, st *runState) (string, error) {
 	}
 	os.Remove(st.part)
 	ready = true
+	e.log.Debug("deploy unpack ok", "job", st.job.ID, "version", st.job.Version, "release_dir", final,
+		"artifact", st.job.Artifact.ID)
 	return fmt.Sprintf("sha256 ok, release %s ready", st.job.Version), nil
 }
 
@@ -375,6 +393,8 @@ func (e *Executor) switchVersion(ctx context.Context, st *runState) (string, err
 		return "", err
 	}
 	st.switched = true
+	e.log.Debug("deploy switch ok", "job", st.job.ID, "app", st.job.App, "from", anchor,
+		"to", target, "first_deploy", anchor == "")
 	if anchor == "" {
 		return "current → " + st.job.Version + " (first deploy)", nil
 	}
@@ -463,6 +483,8 @@ func (e *Executor) cleanup(ctx context.Context, st *runState) (string, error) {
 			os.Remove(filepath.Join(incoming, f.Name()))
 		}
 	}
+	e.log.Debug("deploy cleanup", "job", st.job.ID, "releases_kept", kept, "releases_removed", removed,
+		"retain_releases", keep)
 	return fmt.Sprintf("%d releases kept, %d removed", kept, removed), nil
 }
 
@@ -502,11 +524,11 @@ func (e *Executor) reloader(job *api.Job) reloader {
 	r := job.Recipe
 	switch {
 	case usesProcess(r):
-		return newProcessReloader(job, e.opt)
+		return newProcessReloader(job, e.opt, e.log)
 	case r.Executor == api.ExecutorHost:
-		return &systemdReloader{unit: r.Host.Unit}
+		return &systemdReloader{unit: r.Host.Unit, log: e.log}
 	default:
-		return &dockerReloader{app: job.App, composeFile: r.Docker.ComposeFile}
+		return &dockerReloader{app: job.App, composeFile: r.Docker.ComposeFile, log: e.log}
 	}
 }
 

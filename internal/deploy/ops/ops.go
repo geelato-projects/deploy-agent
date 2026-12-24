@@ -52,7 +52,7 @@ func NewService(cfg config.OpsConfig, auditLog *audit.Logger, opt Options, log *
 
 	llmCaller := opt.LLM
 	if llmCaller == nil {
-		router, err := llm.NewRouter(&cfg.LLM)
+		router, err := llm.NewRouterWithLogger(&cfg.LLM, log)
 		if err != nil {
 			return nil, err
 		}
@@ -76,11 +76,14 @@ func (s *Service) SetApprover(a safety.Approver) { s.approver = a }
 // Run 执行一个运维任务并返回终态
 func (s *Service) Run(ctx context.Context, job *api.Job, rep safety.Reporter) api.CompleteRequest {
 	res := api.CompleteRequest{Status: api.StatusFailed, StartedAt: time.Now().UnixMilli()}
+	started := time.Now()
 	if job.Ops == nil {
 		res.Error = "ops payload is missing"
 		res.FinishedAt = time.Now().UnixMilli()
 		return res
 	}
+	s.log.Debug("ops job start", "job", job.ID, "agent", job.AgentID, "mode", job.Ops.Mode,
+		"tool", job.Ops.Tool, "timeout_sec", job.Ops.TimeoutSec)
 	timeout := s.timeout
 	if job.Ops.TimeoutSec > 0 {
 		timeout = time.Duration(job.Ops.TimeoutSec) * time.Second
@@ -123,5 +126,7 @@ func (s *Service) Run(ctx context.Context, job *api.Job, rep safety.Reporter) ap
 		}
 	}
 	res.FinishedAt = time.Now().UnixMilli()
+	s.log.Debug("ops job finish", "job", job.ID, "status", res.Status, "duration_ms",
+		time.Since(started).Milliseconds(), "err", res.Error)
 	return res
 }

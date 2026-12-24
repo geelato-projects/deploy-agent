@@ -141,7 +141,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.cfg.HasRole(config.RoleOps) {
 		svc, err := opssvc.NewService(a.cfg.Ops, a.audit, opssvc.Options{
 			LLM:        a.opt.OpsLLM,
-			Approver:   opssvc.NewPanelApprover(client, secs(a.cfg.Ops.PollIntervalSec), secs(a.cfg.Ops.ApprovalTimeoutSec)),
+			Approver:   opssvc.NewPanelApprover(client, secs(a.cfg.Ops.PollIntervalSec), secs(a.cfg.Ops.ApprovalTimeoutSec), a.log),
 			JobTimeout: secs(a.cfg.Runtime.JobTimeoutSec),
 		}, a.log)
 		if err != nil {
@@ -406,6 +406,7 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 		if len(ids) > 0 {
 			req.RunningJobID = ids[0]
 		}
+		a.log.Debug("heartbeat", "agent", a.agentID, "running_job_ids", ids, "roles", a.cfg.Agent.Roles)
 		resp, err := a.client.Heartbeat(ctx, req)
 		switch {
 		case err == nil:
@@ -431,8 +432,12 @@ func (a *Agent) leaseLoop(ctx context.Context, jobID string) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := a.client.RenewLease(ctx, jobID); err != nil && ctx.Err() == nil {
-				a.log.Warn("lease renew failed", "job", jobID, "err", err)
+			if err := a.client.RenewLease(ctx, jobID); err != nil {
+				if ctx.Err() == nil {
+					a.log.Warn("lease renew failed", "job", jobID, "err", err)
+				}
+			} else {
+				a.log.Debug("lease renewed", "job", jobID)
 			}
 		}
 	}

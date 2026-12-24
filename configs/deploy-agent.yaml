@@ -82,5 +82,11 @@ ops:
       model: qwen2.5-coder:14b
 
 logging:
-  # info 或 debug
+  # info 或 debug（debug 输出 HTTP 请求、部署阶段耗时、命令、LLM/审批等详细调试日志）
   level: info
+  # 日志文件路径；留空输出到 stdout（由 systemd/容器收集）
+  file: ""
+  # 单个日志文件最大 MB，超过后轮转
+  max_size_mb: 50
+  # 保留历史日志文件数量
+  max_backups: 5

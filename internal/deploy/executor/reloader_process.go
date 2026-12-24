@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,16 +23,20 @@ type processReloader struct {
 	// image 应用进程的镜像名，停止前用来确认 pid 没有被别的进程复用
 	image   string
 	secrets []string
+	log     *slog.Logger
 }
 
-func newProcessReloader(job *api.Job, opt Options) *processReloader {
+func newProcessReloader(job *api.Job, opt Options, log *slog.Logger) *processReloader {
 	javaBin := opt.JavaBin
 	image := filepath.Base(javaBin)
 	if resolved, err := exec.LookPath(javaBin); err == nil {
 		javaBin = resolved
 		image = filepath.Base(resolved)
 	}
-	return &processReloader{job: job, javaBin: javaBin, image: image}
+	if log == nil {
+		log = slog.Default()
+	}
+	return &processReloader{job: job, javaBin: javaBin, image: image, log: log}
 }
 
 func (r *processReloader) Reload(ctx context.Context, appDir string) (string, error) {
@@ -44,8 +49,10 @@ func (r *processReloader) Reload(ctx context.Context, appDir string) (string, er
 func (r *processReloader) Stop(ctx context.Context, appDir string) error {
 	pid, err := readPid(pidFile(appDir))
 	if err != nil || pid <= 0 {
+		r.log.Debug("process stop skipped: no pid", "app", r.job.App, "app_dir", appDir)
 		return err
 	}
+	r.log.Debug("process stop", "app", r.job.App, "pid", pid, "image", r.image, "app_dir", appDir)
 	if err := stopPID(ctx, pid, r.image); err != nil {
 		return err
 	}
@@ -74,7 +81,21 @@ func (r *processReloader) start(appDir string) (string, error) {
 	defer out.Close()
 
 	// 不用 CommandContext：应用进程不能随任务上下文一起结束
-	cmd := exec.Command(r.javaBin, append(jvmOpts(env), "-jar", filepath.Join(cur, r.job.Recipe.Host.Jar))...)
+	jvmArgs := jvmOpts(env)
+	jarPath := filepath.Join(cur, r.job.Recipe.Host.Jar)
+	logOpts := make([]string, len(jvmArgs))
+	copy(logOpts, jvmArgs)
+	for i, opt := range logOpts {
+		for _, secret := range r.secrets {
+			if len(secret) >= 4 {
+				opt = strings.ReplaceAll(opt, secret, "***")
+			}
+		}
+		logOpts[i] = opt
+	}
+	r.log.Debug("process start", "app", r.job.App, "job", r.job.ID, "java_bin", r.javaBin,
+		"jar", jarPath, "jvm_opts", logOpts, "working_dir", shared)
+	cmd := exec.Command(r.javaBin, append(jvmArgs, "-jar", jarPath)...)
 	cmd.Dir = shared
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout = out
@@ -89,6 +110,7 @@ func (r *processReloader) start(appDir string) (string, error) {
 	if err := os.WriteFile(pidFile(appDir), []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
 		return "", err
 	}
+	r.log.Debug("process started", "app", r.job.App, "pid", pid, "jar", jarPath)
 	return fmt.Sprintf("pid %d started", pid), nil
 }
 

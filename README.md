@@ -74,6 +74,7 @@ sudo ./deploy/systemd/install.sh --roles deploy,ops \
 - 安全策略：路径白名单（启用 ops 时必填且要求绝对路径）、参数黑名单、按工具风险等级触发 Dry-run 与人工审批、服务重启白名单（`allowed_services`）。
 - 高危操作通过面板 REST 审批接口等待人工同意/拒绝，等待期间任务租约持续续期。
 - 所有 LLM 决策、Dry-run、审批、工具执行写入 `paths.data_dir/audit.db`。
+- 日志支持 logging.level: debug 输出详细调试信息，并可通过 logging.file 写入本地 JSON 日志文件（按 max_size_mb / max_backups 轮转）。
 
 ## 开发与验证
 

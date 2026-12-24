@@ -128,6 +128,11 @@ func (p *Pipeline) Execute(ctx context.Context, in *TaskInput) *Outcome {
 	o := &Outcome{}
 	chain := []*audit.Entry{}
 	defer func() { o.AuditChain = chain }()
+	mode := "llm"
+	if in.Decision != nil {
+		mode = "tool"
+	}
+	p.log.Debug("ops pipeline start", "task", in.TaskID, "agent", p.agentID, "mode", mode)
 
 	// ── Step 1: 决策 / 校验工具与参数 ──
 	p.event(api.StageValidate, api.EventStarted, "")
@@ -149,6 +154,7 @@ func (p *Pipeline) Execute(ctx context.Context, in *TaskInput) *Outcome {
 			DurationMs: int32(time.Since(t0).Milliseconds()),
 			TaskID:     in.TaskID,
 		})
+		p.log.Debug("llm decide", "task", in.TaskID, "duration_ms", time.Since(t0).Milliseconds(), "ok", err == nil)
 		if err != nil {
 			p.event(api.StageValidate, api.EventFailed, "llm decide failed: "+err.Error())
 			return p.fail(&chain, o, "llm decide failed: "+err.Error())
@@ -172,6 +178,8 @@ func (p *Pipeline) Execute(ctx context.Context, in *TaskInput) *Outcome {
 	}
 	risk := string(tool.RiskLevel())
 	p.log.Info("ops decision accepted", "task_id", in.TaskID, "tool", decision.ToolName, "risk", risk)
+	p.log.Debug("ops tool selected", "task", in.TaskID, "tool", decision.ToolName, "risk", risk,
+		"params_keys", len(decision.Params), "confidence", decision.Confidence)
 	p.logMsg(fmt.Sprintf("tool=%s risk=%s params=%s", decision.ToolName, risk, string(mustJSON(decision.Params))))
 	p.event(api.StageValidate, api.EventSucceeded, fmt.Sprintf("tool=%s risk=%s", decision.ToolName, risk))
 
@@ -205,6 +213,8 @@ func (p *Pipeline) Execute(ctx context.Context, in *TaskInput) *Outcome {
 			return p.fail(&chain, o, msg)
 		}
 		drySummary = result.Summary
+		p.log.Debug("ops dryrun ok", "task", in.TaskID, "tool", decision.ToolName,
+			"duration_ms", time.Since(t).Milliseconds(), "summary", drySummary)
 		p.event(api.StageDryRun, api.EventSucceeded, drySummary)
 	}
 
@@ -214,6 +224,7 @@ func (p *Pipeline) Execute(ctx context.Context, in *TaskInput) *Outcome {
 			return p.fail(&chain, o, "approver not configured for high-risk task")
 		}
 		p.event(api.StageApproval, api.EventStarted, "risk="+risk)
+		p.log.Debug("ops approval requested", "task", in.TaskID, "tool", decision.ToolName, "risk", risk)
 		req := &ApprovalRequest{
 			TaskID:        in.TaskID,
 			AgentID:       p.agentID,
@@ -247,6 +258,8 @@ func (p *Pipeline) Execute(ctx context.Context, in *TaskInput) *Outcome {
 			p.event(api.StageApproval, api.EventFailed, msg)
 			return p.fail(&chain, o, msg)
 		}
+		p.log.Debug("ops approval result", "task", in.TaskID, "approved", resp != nil && resp.Approved,
+			"duration_ms", time.Since(t1).Milliseconds())
 		p.event(api.StageApproval, api.EventSucceeded, "approved by "+resp.Approver)
 	}
 
@@ -263,6 +276,8 @@ func (p *Pipeline) Execute(ctx context.Context, in *TaskInput) *Outcome {
 		DurationMs: int32(time.Since(t2).Milliseconds()),
 		TaskID:     in.TaskID,
 	})
+	p.log.Debug("ops tool execute", "task", in.TaskID, "tool", decision.ToolName,
+		"duration_ms", time.Since(t2).Milliseconds(), "ok", err == nil && result != nil && result.Success)
 	if err != nil {
 		p.event(api.StageExecute, api.EventFailed, err.Error())
 		return p.fail(&chain, o, err.Error())

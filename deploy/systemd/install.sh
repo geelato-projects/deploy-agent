@@ -173,6 +173,9 @@ runtime:
 
 logging:
   level: info
+  file: $LOG_DIR/agent.log
+  max_size_mb: 50
+  max_backups: 5
 EOF
   if [ "$HAS_OPS" -eq 1 ]; then
     {
@@ -238,8 +241,8 @@ WorkingDirectory=$INSTALL_DIR
 ExecStart=$BIN serve --config $CONFIG_FILE
 Restart=on-failure
 RestartSec=10s
-StandardOutput=append:$LOG_DIR/agent.log
-StandardError=append:$LOG_DIR/agent.err.log
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

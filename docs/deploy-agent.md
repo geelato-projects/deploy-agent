@@ -86,9 +86,12 @@ deploy-agent pack   --jar FILE --app NAME --version VER [--env KEY=VALUE ...] [-
 | `runtime.lease_renew_sec` | `30` | 续租间隔（须小于租约） |
 | `runtime.job_timeout_sec` | `600` | 单任务最长执行时间 |
 | `runtime.java_bin` | `java` | `process` 部署策略使用的 java |
-| `logging.level` | `info` | `info` / `debug` |
+| `logging.level` | `info` | `info` / `debug`（debug 输出 HTTP 请求、部署阶段耗时、命令、LLM/审批等详细调试日志） |
+| `logging.file` | 空 | 日志文件路径；为空输出到 stdout。systemd/Windows 安装默认写入 `/var/log/geelato-agent/agent.log` / 安装目录 `logs/agent.log` |
+| `logging.max_size_mb` | `50` | 单个日志文件最大 MB，超过后按 `.1`…`.N` 轮转 |
+| `logging.max_backups` | `5` | 保留历史日志文件数量 |
 
-环境变量：`GEELATO_DEPLOY_PANEL_URL`、`GEELATO_DEPLOY_ENROLL_TOKEN`、`GEELATO_DEPLOY_DATA_DIR`、`GEELATO_DEPLOY_APPS_ROOT`、`GEELATO_DEPLOY_SECRETS_DIR`、`GEELATO_AGENT_ROLES`、`GEELATO_AGENT_CLOUD_KEY`。
+环境变量：`GEELATO_DEPLOY_PANEL_URL`、`GEELATO_DEPLOY_ENROLL_TOKEN`、`GEELATO_DEPLOY_DATA_DIR`、`GEELATO_DEPLOY_APPS_ROOT`、`GEELATO_DEPLOY_SECRETS_DIR`、`GEELATO_AGENT_ROLES`、`GEELATO_AGENT_CLOUD_KEY`、`GEELATO_DEPLOY_LOG_LEVEL`、`GEELATO_DEPLOY_LOG_FILE`。
 
 ### 4.2 运维角色配置
 

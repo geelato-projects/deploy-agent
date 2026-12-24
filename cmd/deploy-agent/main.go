@@ -33,6 +33,7 @@ import (
 	"github.com/geelato/deploy-agent/internal/deploy/artifact"
 	"github.com/geelato/deploy-agent/internal/deploy/config"
 	"github.com/geelato/deploy-agent/internal/deploy/executor"
+	"github.com/geelato/deploy-agent/internal/deploy/logging"
 	"github.com/geelato/deploy-agent/internal/deploy/mockpanel"
 	"github.com/geelato/deploy-agent/internal/deploy/poller"
 	"github.com/geelato/deploy-agent/internal/deploy/store"
@@ -113,8 +114,13 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	log := newLogger(cfg.Logging.Level)
-	log.Info("starting deploy agent", "version", version.Version, "build_time", version.BuildTime, "config", *configPath)
+	log, closeLog, err := newLogger(cfg.Logging)
+	if err != nil {
+		return err
+	}
+	defer closeLog()
+	log.Info("starting deploy agent", "version", version.Version, "build_time", version.BuildTime, "config", *configPath,
+		"log_level", cfg.Logging.Level, "log_file", cfg.Logging.File)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -598,10 +604,20 @@ func runPack(args []string) error {
 
 // ---------- 通用 ----------
 
-func newLogger(level string) *slog.Logger {
+func newLogger(cfg config.LoggingConfig) (*slog.Logger, func() error, error) {
 	lvl := slog.LevelInfo
-	if strings.EqualFold(level, "debug") {
+	if strings.EqualFold(cfg.Level, "debug") {
 		lvl = slog.LevelDebug
 	}
-	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl}))
+	var w io.Writer = os.Stdout
+	closeLog := func() error { return nil }
+	if strings.TrimSpace(cfg.File) != "" {
+		rw, err := logging.NewRotatingWriter(cfg.File, cfg.MaxSizeMB, cfg.MaxBackups)
+		if err != nil {
+			return nil, nil, err
+		}
+		w = rw
+		closeLog = rw.Close
+	}
+	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: lvl})), closeLog, nil
 }

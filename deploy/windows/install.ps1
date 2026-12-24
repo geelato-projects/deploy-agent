@@ -89,6 +89,9 @@ runtime:
 
 logging:
   level: info
+  file: $($logDir.Replace('\','/'))/agent.log
+  max_size_mb: 50
+  max_backups: 5
 "@
     if ($hasOps) {
         $wl = ($WhitelistPaths -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" } | ForEach-Object { "      - " + $_.Replace('\','/') }) -join "`n"

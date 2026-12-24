@@ -102,9 +102,15 @@ type RuntimeConfig struct {
 	JavaBin              string   `yaml:"java_bin"`
 }
 
-// LoggingConfig 日志级别
+// LoggingConfig 日志配置
 type LoggingConfig struct {
 	Level string `yaml:"level"`
+	// File 日志文件路径；为空时输出到 stdout（systemd/容器由外部收集）
+	File string `yaml:"file"`
+	// MaxSizeMB 单个日志文件最大大小（MB），超过后轮转
+	MaxSizeMB int `yaml:"max_size_mb"`
+	// MaxBackups 保留的历史日志文件数量
+	MaxBackups int `yaml:"max_backups"`
 }
 
 // Default 生产环境默认值
@@ -138,7 +144,7 @@ func Default() Config {
 				TimeoutSec: 60,
 			},
 		},
-		Logging: LoggingConfig{Level: "info"},
+		Logging: LoggingConfig{Level: "info", MaxSizeMB: 50, MaxBackups: 5},
 	}
 }
 
@@ -186,6 +192,12 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if v := os.Getenv("GEELATO_AGENT_CLOUD_KEY"); v != "" {
 		c.Ops.LLM.Cloud.APIKey = v
+	}
+	if v := os.Getenv("GEELATO_DEPLOY_LOG_LEVEL"); v != "" {
+		c.Logging.Level = v
+	}
+	if v := os.Getenv("GEELATO_DEPLOY_LOG_FILE"); v != "" {
+		c.Logging.File = v
 	}
 }
 
@@ -244,6 +256,18 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("ops.safety.whitelist_paths entry %q must be an absolute path", p)
 			}
 		}
+	}
+	if c.Logging.Level == "" {
+		c.Logging.Level = "info"
+	}
+	if !strings.EqualFold(c.Logging.Level, "info") && !strings.EqualFold(c.Logging.Level, "debug") {
+		return fmt.Errorf("logging.level must be info or debug, got %q", c.Logging.Level)
+	}
+	if c.Logging.MaxSizeMB <= 0 {
+		c.Logging.MaxSizeMB = 50
+	}
+	if c.Logging.MaxBackups <= 0 {
+		c.Logging.MaxBackups = 5
 	}
 	return nil
 }

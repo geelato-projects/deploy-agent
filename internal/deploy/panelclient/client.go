@@ -139,6 +139,8 @@ func (c *Client) Download(ctx context.Context, job *api.Job) (io.ReadCloser, err
 	if !strings.Contains(u, "://") {
 		u = c.base.String() + u
 	}
+	start := time.Now()
+	c.log.Debug("panel artifact download start", "job", job.ID, "artifact", job.Artifact.ID, "attempt", job.Attempt)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -146,13 +148,19 @@ func (c *Client) Download(ctx context.Context, job *api.Job) (io.ReadCloser, err
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	resp, err := c.http.Do(req)
 	if err != nil {
+		c.log.Debug("panel artifact download failed", "job", job.ID, "artifact", job.Artifact.ID,
+			"duration_ms", time.Since(start).Milliseconds(), "err", err)
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
+		c.log.Debug("panel artifact download rejected", "job", job.ID, "artifact", job.Artifact.ID,
+			"status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
 		return nil, fmt.Errorf("download %s: %d %s", job.Artifact.ID, resp.StatusCode, strings.TrimSpace(string(data)))
 	}
+	c.log.Debug("panel artifact download ready", "job", job.ID, "artifact", job.Artifact.ID,
+		"status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
 	return resp.Body, nil
 }
 
@@ -161,6 +169,7 @@ func jobPath(jobID, suffix string) string {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	start := time.Now()
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
@@ -181,11 +190,15 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		c.log.Debug("panel request failed", "method", method, "path", path,
+			"duration_ms", time.Since(start).Milliseconds(), "err", err)
 		return err
 	}
 	defer resp.Body.Close()
 
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	c.log.Debug("panel request", "method", method, "path", path, "status", resp.StatusCode,
+		"duration_ms", time.Since(start).Milliseconds(), "response_bytes", len(data))
 	text := strings.TrimSpace(string(data))
 	switch {
 	case resp.StatusCode == http.StatusNoContent:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -19,17 +20,31 @@ type reloader interface {
 // systemdReloader 交给 systemd：unit 的 ExecStart 指向 current，重启即切换版本
 type systemdReloader struct {
 	unit string
+	log  *slog.Logger
 }
 
 func (s *systemdReloader) Reload(ctx context.Context, _ string) (string, error) {
-	if _, err := run(ctx, "", systemdArgs("restart", s.unit)...); err != nil {
+	args := systemdArgs("restart", s.unit)
+	start := time.Now()
+	_, err := run(ctx, "", args...)
+	if s.log != nil {
+		s.log.Debug("systemd command", "action", "restart", "unit", s.unit,
+			"duration_ms", time.Since(start).Milliseconds(), "ok", err == nil)
+	}
+	if err != nil {
 		return "", err
 	}
 	return "restarted " + s.unit, nil
 }
 
 func (s *systemdReloader) Stop(ctx context.Context, _ string) error {
-	_, err := run(ctx, "", systemdArgs("stop", s.unit)...)
+	args := systemdArgs("stop", s.unit)
+	start := time.Now()
+	_, err := run(ctx, "", args...)
+	if s.log != nil {
+		s.log.Debug("systemd command", "action", "stop", "unit", s.unit,
+			"duration_ms", time.Since(start).Milliseconds(), "ok", err == nil)
+	}
 	return err
 }
 
@@ -42,12 +57,20 @@ func systemdArgs(verb, unit string) []string {
 type dockerReloader struct {
 	app         string
 	composeFile string
+	log         *slog.Logger
 }
 
 func (d *dockerReloader) Reload(ctx context.Context, appDir string) (string, error) {
 	// 先把镜像拉到本地，缩短旧容器停止到新容器启动之间的空窗
 	for _, verbs := range [][]string{{"pull"}, {"up", "-d", "--remove-orphans"}} {
-		if _, err := run(ctx, appDir, dockerArgs(d.app, d.composeFile, verbs...)...); err != nil {
+		args := dockerArgs(d.app, d.composeFile, verbs...)
+		start := time.Now()
+		_, err := run(ctx, appDir, args...)
+		if d.log != nil {
+			d.log.Debug("docker compose command", "app", d.app, "verb", strings.Join(verbs, " "),
+				"args", args, "dir", appDir, "duration_ms", time.Since(start).Milliseconds(), "ok", err == nil)
+		}
+		if err != nil {
 			return "", err
 		}
 	}
@@ -55,7 +78,13 @@ func (d *dockerReloader) Reload(ctx context.Context, appDir string) (string, err
 }
 
 func (d *dockerReloader) Stop(ctx context.Context, appDir string) error {
-	_, err := run(ctx, appDir, dockerArgs(d.app, d.composeFile, "stop")...)
+	args := dockerArgs(d.app, d.composeFile, "stop")
+	start := time.Now()
+	_, err := run(ctx, appDir, args...)
+	if d.log != nil {
+		d.log.Debug("docker compose command", "app", d.app, "verb", "stop", "args", args, "dir", appDir,
+			"duration_ms", time.Since(start).Milliseconds(), "ok", err == nil)
+	}
 	return err
 }
 
